@@ -86,6 +86,10 @@ test "init scripts emit hooks for every supported shell" {
     }
     let bash = init_script("bash", "rook") ?? ""
     assert bash.contains("PROMPT_COMMAND") && bash.contains("PS1=")
+    // Bash does not re-scan $(...) output in PS1 for \[...\] non-printing
+    // markers, so PS1 must be assigned from the prompt output in precmd.
+    assert bash.contains("PS1=\"$(rook prompt)\"")
+    assert !bash.contains("PS1='$(rook prompt)'")
     let zsh = init_script("zsh", "rook") ?? ""
     assert zsh.contains("add-zsh-hook") && zsh.contains("PROMPT=")
     let fish = init_script("fish", "rook") ?? ""

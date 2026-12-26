@@ -71,15 +71,19 @@ if [ -z "${__ROOK_BASH_HOOKED:-}" ]; then
         fi
         jobs_n=$(jobs -p 2>/dev/null | wc -l)
         export ROOK_STATUS=$st ROOK_DURATION=$duration_ms ROOK_JOBS=$jobs_n ROOK_SHELL=bash
+        # Assign PS1 from command output so bash sees the \[...\] non-printing
+        # markers in the prompt string itself; output of $(...) in PS1 is not
+        # re-scanned for them and would render literally.
+        PS1="$(__ROOK_BIN prompt)"
         __rook_start_us=
         __rook_preexec_done=
         __rook_in_prompt=
+        return $st
     }
 
     PROMPT_COMMAND="__rook_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
     trap '__rook_preexec' DEBUG
-    PS1='$(__ROOK_BIN prompt)'
-    PS2='$(__ROOK_BIN prompt --continuation)'
+    PS2="$(ROOK_SHELL=bash __ROOK_BIN prompt --continuation)"
 fi
 "##
     script.replace("__ROOK_BIN", bin)
