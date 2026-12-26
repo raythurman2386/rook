@@ -16,7 +16,7 @@ jobs:
       - name: Install Blood 0.0.22
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh
+          sh install.sh --version 0.0.22
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Lint, test and build (vendored deps, offline)
@@ -24,7 +24,9 @@ jobs:
           BLOOD_CC: clang-18
           BLOOD_LLVM_BIN: /usr/bin
           BLOOD_OFFLINE: "1"
+          BLOOD_TOOLCHAIN: "0.0.22"
         run: |
+          blood --version
           blood lint src
           blood test src
           blood build rook.main --release -o ./target/rook
