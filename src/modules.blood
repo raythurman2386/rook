@@ -1,0 +1,627 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Starship-compatible module registry, activity gating, defaults and segment rendering.
+namespace rook
+
+pub const MODULE_NAMES: [str; 112] = [
+    "aws", "azure", "battery", "blood", "buf", "bun", "c", "character", "claude_context",
+    "claude_cost", "claude_model", "cmake", "cmd_duration", "cobol", "conda", "container",
+    "cpp", "crystal", "custom", "daml", "dart", "deno", "directory", "direnv", "docker_context",
+    "dotnet", "elixir", "elm", "env_var", "erlang", "fennel", "fill", "fortran", "fossil_branch",
+    "fossil_metrics", "gcloud", "git_branch", "git_commit", "git_metrics", "git_state",
+    "git_status", "gleam", "golang", "gradle", "guix_shell", "haskell", "haxe", "helm",
+    "hg_branch", "hg_state", "hostname", "java", "jj_bookmark", "jj_change", "jj_metrics",
+    "jj_status", "jobs", "julia", "kotlin", "kubernetes", "line_break", "localip", "lua",
+    "maven", "memory_usage", "meson", "mise", "mojo", "nats", "netns", "nim", "nix_shell",
+    "nodejs", "ocaml", "odin", "opa", "openstack", "os", "package", "perl", "php",
+    "pijul_channel", "pixi", "pulumi", "purescript", "python", "quarto", "raku", "red", "rlang",
+    "ruby", "rust", "scala", "scaleway", "shell", "shlvl", "singularity", "solidity", "spack",
+    "status", "sudo", "swift", "terraform", "time", "typst", "username", "vagrant", "vcs",
+    "vcsh", "vlang", "xmake", "zig",
+]
+
+/// The default `$all` order (Starship's order, with `blood` inserted after `bun`).
+pub const ALL_ORDER: [str; 103] = [
+    "username", "hostname", "localip", "shlvl", "singularity", "kubernetes", "nats",
+    "directory", "vcsh", "fossil_branch", "fossil_metrics", "git_branch", "git_commit",
+    "git_state", "git_metrics", "git_status", "hg_branch", "hg_state", "pijul_channel",
+    "docker_context", "package", "bun", "blood", "c", "cmake", "cobol", "cpp", "daml",
+    "dart", "deno", "dotnet", "elixir", "elm", "erlang", "fennel", "fortran", "gleam",
+    "golang", "gradle", "haskell", "haxe", "helm", "java", "julia", "kotlin", "lua",
+    "maven", "mojo", "nim", "nodejs", "ocaml", "odin", "opa", "perl", "php", "pulumi",
+    "purescript", "python", "quarto", "raku", "rlang", "red", "ruby", "rust", "scala",
+    "solidity", "swift", "terraform", "typst", "vlang", "vagrant", "xmake", "zig", "buf",
+    "guix_shell", "nix_shell", "conda", "pixi", "meson", "spack", "memory_usage", "aws",
+    "gcloud", "openstack", "azure", "scaleway", "direnv", "env_var", "mise", "crystal",
+    "custom", "sudo", "cmd_duration", "line_break", "jobs", "battery", "time", "status",
+    "container", "netns", "os", "shell", "character",
+]
+
+pub fn all_modules() -> Vec<str> {
+    let out: Vec<str> = []
+    for n in MODULE_NAMES { out.push(n.clone()) }
+    out
+}
+
+pub fn all_order_modules() -> Vec<str> {
+    let out: Vec<str> = []
+    for n in ALL_ORDER { out.push(n.clone()) }
+    out
+}
+
+pub fn is_known_module(name: str) -> bool {
+    for n in MODULE_NAMES {
+        if n == name { return true }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// Defaults
+// ---------------------------------------------------------------------------
+
+pub fn module_default_format(name: str) -> str {
+    if is_tool_module(name) { return tool_format(name) }
+    special_format(name)
+}
+
+pub fn module_default_symbol(name: str) -> str {
+    if is_tool_module(name) { return tool_symbol(name) }
+    special_symbol(name)
+}
+
+pub fn module_default_style(name: str) -> str {
+    if is_tool_module(name) { return tool_style(name) }
+    special_style(name)
+}
+
+pub fn module_default_disabled(name: str) -> bool {
+    if is_tool_module(name) { return tool_disabled_default(name) }
+    special_disabled_default(name)
+}
+
+/// Effective `disabled` state: explicit config when present, otherwise the module default.
+pub fn module_disabled(cfg: Config, name: str) -> bool {
+    let m = Config.module(cfg, name)
+    if m.has("disabled") { return Config.disabled(cfg, name) }
+    module_default_disabled(name)
+}
+
+// ---------------------------------------------------------------------------
+// Activity
+// ---------------------------------------------------------------------------
+
+pub fn ssh_detected(ctx: Context) -> bool {
+    if Context.get(ctx, "SSH_CONNECTION") is .Some(v) && !v.is_empty() { return true }
+    if Context.get(ctx, "SSH_TTY") is .Some(v) && !v.is_empty() { return true }
+    if Context.get(ctx, "SSH_CLIENT") is .Some(v) && !v.is_empty() { return true }
+    false
+}
+
+pub fn username_shown(ctx: Context, m: ModuleConfig) -> bool {
+    if matches_env_configured(m, ctx.env) { return true }
+    if m.bool("show_always", false) { return true }
+    let user = if ctx.username.is_empty() { Context.get(ctx, "USER") ?? Context.get(ctx, "LOGNAME") ?? "" } else { ctx.username.clone() }
+    if user == "root" { return true }
+    ssh_detected(ctx)
+}
+
+pub fn conda_env_name(ctx: Context, m: ModuleConfig) -> str {
+    let name = Context.get(ctx, "CONDA_DEFAULT_ENV") ?? ""
+    if name.is_empty() { return "" }
+    if m.bool("ignore_base", true) && (name == "base" || name.ends_with("/base")) { return "" }
+    let tlen = m.int("truncation_length", 1u64)
+    truncate_env_path(name, tlen)
+}
+
+pub fn battery_display_style(m: ModuleConfig, percent: u64) -> (str, bool) {
+    // Returns (style, hidden) from [[battery.display]] (threshold, style, hidden?).
+    let tables = m.array_tables("display")
+    if tables.is_empty() {
+        if percent <= 10u64 { return (m.str("style", "red bold"), false) }
+        return ("", true)
+    }
+    let chosen = ModuleConfig {}
+    let found = false
+    for t in tables {
+        let th = t.int("threshold", 10u64)
+        if percent <= th && !found {
+            chosen = t.clone()
+            found = true
+        }
+    }
+    if !found { return ("", true) }
+    (chosen.str("style", m.str("style", "red bold")), chosen.bool("hidden", false))
+}
+
+pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bool {
+    if name.starts_with("custom.") { return custom_active(name, ctx, cfg) }
+    if name.starts_with("env_var.") { return env_var_active(name, ctx, cfg) }
+    if module_disabled(cfg, name) { return false }
+    let m = Config.module(cfg, name)
+
+    if name == "line_break" || name == "character" || name == "fill" || name == "directory" || name == "os" || name == "shell" {
+        return true
+    }
+    if name == "status" {
+        let success = m.str("success_symbol", "")
+        return ctx.status != 0u8 || !success.is_empty()
+    }
+    if name == "cmd_duration" { return ctx.duration_ms >= m.int("min_time", 2000u64) }
+    if name == "time" { return true }
+    if name == "jobs" { return ctx.jobs >= jobs_threshold(m) }
+    if name == "username" { return username_shown(ctx, m) }
+    if name == "hostname" {
+        if ctx.hostname.is_empty() && !matches_env_configured(m, ctx.env) { return false }
+        if m.bool("ssh_only", true) { return ssh_detected(ctx) || matches_env_configured(m, ctx.env) }
+        return true
+    }
+    if name == "localip" {
+        if ctx.localip.is_empty() { return false }
+        if m.bool("ssh_only", true) { return ssh_detected(ctx) }
+        return true
+    }
+    if name == "shlvl" {
+        let lvl = Context.get(ctx, "SHLVL") ?? ""
+        let n: u64 = (try std.num.parse_u64(lvl)).ok() ?? 0u64
+        return n >= m.int("threshold", 2u64)
+    }
+    if name == "singularity" { return !(Context.get(ctx, "SINGULARITY_NAME") ?? ctx.fact("singularity_env")).is_empty() }
+    if name == "kubernetes" {
+        if !matches_env_configured(m, ctx.env) && !ModuleConfig.list(m, "detect_env_vars").is_empty() { return false }
+        return !ctx.fact("kube_context").is_empty()
+    }
+    if name == "nats" { return !ctx.fact("nats_name").is_empty() }
+    if name == "vcsh" { return !ctx.fact("vcsh_repo").is_empty() }
+    if name == "fossil_branch" { return !ctx.fact("fossil_branch").is_empty() }
+    if name == "fossil_metrics" { return !ctx.fact("fossil_added").is_empty() || !ctx.fact("fossil_deleted").is_empty() }
+    if name == "git_branch" {
+        if m.bool("only_attached", false) && det.branch.is_none() { return false }
+        return det.branch.is_some()
+    }
+    if name == "git_commit" {
+        if det.commit.is_empty() { return false }
+        if m.bool("only_detached", true) { return det.branch.is_none() }
+        return true
+    }
+    if name == "git_state" { return !det.git_state.is_empty() }
+    if name == "git_metrics" { return !ctx.fact("git_added").is_empty() || !ctx.fact("git_deleted").is_empty() }
+    if name == "git_status" { return det.counts.is_some() }
+    if name == "hg_branch" { return !ctx.fact("hg_branch").is_empty() }
+    if name == "hg_state" { return !ctx.fact("hg_state").is_empty() }
+    if name == "pijul_channel" { return !ctx.fact("pijul_channel").is_empty() }
+    if name == "jj_bookmark" { return !ctx.fact("jj_bookmark").is_empty() }
+    if name == "jj_change" { return !ctx.fact("jj_change").is_empty() }
+    if name == "jj_metrics" { return !ctx.fact("jj_added").is_empty() || !ctx.fact("jj_deleted").is_empty() }
+    if name == "jj_status" { return !ctx.fact("jj_status").is_empty() }
+    if name == "docker_context" {
+        if ctx.fact("docker_context").is_empty() { return false }
+        if m.bool("only_with_files", true) {
+            let hit = if m.has("detect_files") || m.has("detect_extensions") || m.has("detect_folders") {
+                matches_detect(m, det.files, det.folders)
+            } else {
+                let mm = synthetic_detect(m, ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "Dockerfile"], [], [])
+                matches_detect(mm, det.files, det.folders)
+            }
+            return hit
+        }
+        return true
+    }
+    if name == "package" { return !ctx.fact("package_version").is_empty() }
+    if name == "guix_shell" { return !ctx.fact("guix_shell").is_empty() }
+    if name == "nix_shell" { return !(Context.get(ctx, "IN_NIX_SHELL") ?? "").is_empty() || !(Context.get(ctx, "NIX_SHELL_PHRASE") ?? "").is_empty() }
+    if name == "conda" {
+        if !m.has("detect_env_vars") && !m.has("detect_variables") {
+            if ctx.env.get("PIXI_ENVIRONMENT_NAME").is_some() { return false }
+            return !conda_env_name(ctx, m).is_empty()
+        }
+        return !conda_env_name(ctx, m).is_empty() && matches_env(m, ctx.env)
+    }
+    if name == "pixi" { return tool_detected_with_config("pixi", cfg, det, ctx) && (!(ctx.versions.get_cloned("pixi") ?? "").is_empty() || !(Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? "").is_empty()) }
+    if name == "meson" { return !ctx.fact("meson_project").is_empty() }
+    if name == "spack" { return !ctx.fact("spack_environment").is_empty() }
+    if name == "memory_usage" {
+        let pct: u64 = (try std.num.parse_u64(ctx.fact("memory_percent"))).ok() ?? 0u64
+        return !ctx.fact("memory_ram").is_empty() && pct >= m.int("threshold", 75u64)
+    }
+    if name == "aws" {
+        return m.bool("force_display", false) || !(ctx.fact("aws_profile").is_empty() && ctx.fact("aws_region").is_empty())
+    }
+    if name == "gcloud" {
+        return !(ctx.fact("gcloud_account").is_empty() && ctx.fact("gcloud_project").is_empty() && ctx.fact("gcloud_region").is_empty() && ctx.fact("gcloud_active").is_empty())
+    }
+    if name == "openstack" { return !ctx.fact("openstack_cloud").is_empty() || !ctx.fact("openstack_project").is_empty() }
+    if name == "azure" { return !ctx.fact("azure_subscription").is_empty() || m.bool("force_display", false) }
+    if name == "scaleway" { return m.bool("force_display", false) || ctx.fact("scaleway_ready") == "1" }
+    if name == "direnv" { return !ctx.fact("direnv_loaded").is_empty() }
+    if name == "pulumi" { return !ctx.fact("pulumi_project").is_empty() }
+    if name == "env_var" { return !env_var_names(cfg).is_empty() && any_env_var_active(ctx, cfg) }
+    if name == "mise" { return !ctx.fact("mise_health").is_empty() }
+    if name == "custom" { return any_custom_active(name, ctx, cfg) }
+    if name == "sudo" { return !(Context.get(ctx, "SUDO_USER") ?? "").is_empty() }
+    if name == "vcs" { return !det.vcs.is_empty() }
+    if name == "battery" {
+        let pct: u64 = (try std.num.parse_u64(ctx.fact("battery_percent_num"))).ok() ?? 0u64
+        if ctx.fact("battery_percent").is_empty() { return false }
+        let (_, hidden) = battery_display_style(m, pct)
+        return !hidden
+    }
+    if name == "container" { return !ctx.fact("container_name").is_empty() }
+    if name == "netns" { return !ctx.fact("netns_name").is_empty() }
+    if name == "claude_context" {
+        let pct_text = ctx.fact("claude_context")
+        if pct_text.is_empty() { return false }
+        let pct = parse_f64_or(pct_text, 0.0)
+        return !claude_display_hidden(m, pct)
+    }
+    if name == "claude_cost" {
+        let v = ctx.fact("claude_cost")
+        if v.is_empty() { return false }
+        let cost = parse_f64_or(v, 0.0)
+        return !claude_cost_display_hidden(m, cost)
+    }
+    if name == "claude_model" { return !claude_model_value(ctx, m).is_empty() }
+    if is_tool_module(name) {
+        if !tool_detected_with_config(name, cfg, det, ctx) { return false }
+        if name == "terraform" { return !ctx.fact("terraform_workspace").is_empty() }
+        return true
+    }
+    false
+}
+
+pub fn jobs_threshold(m: ModuleConfig) -> u64 {
+    let legacy = m.int("threshold", 1u64)
+    if m.has("threshold") && legacy != 1u64 { return legacy }
+    m.int("symbol_threshold", 1u64)
+}
+
+pub fn parse_f64_or(s: str, fallback: f64) -> f64 {
+    (try std.num.parse_f64(s.trim())).ok() ?? fallback
+}
+
+fn synthetic_detect(base: ModuleConfig, move files: Vec<str>, move exts: Vec<str>, move folders: Vec<str>) -> ModuleConfig {
+    let opts = Map.new<str, toml.Value>()
+    if !files.is_empty() {
+        let items: Vec<toml.Value> = []
+        for f in move files { items.push(toml.Value.Str { v: f }) }
+        opts.insert("detect_files", toml.Value.Array { items })
+    }
+    if !exts.is_empty() {
+        let items: Vec<toml.Value> = []
+        for f in move exts { items.push(toml.Value.Str { v: f }) }
+        opts.insert("detect_extensions", toml.Value.Array { items })
+    }
+    if !folders.is_empty() {
+        let items: Vec<toml.Value> = []
+        for f in move folders { items.push(toml.Value.Str { v: f }) }
+        opts.insert("detect_folders", toml.Value.Array { items })
+    }
+    let _ = base
+    ModuleConfig { options: opts }
+}
+
+/// Tool detection honoring config overrides of `detect_files` / `detect_extensions` /
+/// `detect_folders` / `detect_env_vars` / `detect_variables`.
+pub fn tool_detected_with_config(name: str, cfg: Config, det: Detection, ctx: Context) -> bool {
+    let m = Config.module(cfg, name)
+    let use_cfg = m.has("detect_files") || m.has("detect_extensions") || m.has("detect_folders")
+    let file_hit = if use_cfg {
+        matches_detect(m, det.files, det.folders)
+    } else {
+        let mm = synthetic_detect(m, tool_files(name), tool_extensions(name), tool_folders(name))
+        matches_detect(mm, det.files, det.folders)
+    }
+    let env_hit = if m.has("detect_env_vars") || m.has("detect_variables") {
+        matches_env_configured(m, ctx.env)
+    } else {
+        let hit = false
+        for v in tool_env_vars(name) {
+            if ctx.env.get(v).is_some() { hit = true }
+        }
+        hit
+    }
+    file_hit || env_hit
+}
+
+/// Display rule for claude_context: hidden flag of the highest threshold <= percent.
+fn claude_display_hidden(m: ModuleConfig, pct: f64) -> bool {
+    let tables = m.array_tables("display")
+    if tables.is_empty() { return pct < 30.0 }
+    let hidden = true
+    for t in tables {
+        let th = t.float("threshold", 0.0)
+        if pct >= th { hidden = t.bool("hidden", false) }
+    }
+    hidden
+}
+
+fn claude_cost_display_hidden(m: ModuleConfig, cost: f64) -> bool {
+    let tables = m.array_tables("display")
+    if tables.is_empty() { return cost < 1.0 }
+    let hidden = true
+    for t in tables {
+        let th = t.float("threshold", 0.0)
+        if cost >= th { hidden = t.bool("hidden", false) }
+    }
+    hidden
+}
+
+pub fn claude_display_style(m: ModuleConfig, pct: f64) -> str {
+    let tables = m.array_tables("display")
+    if tables.is_empty() {
+        if pct >= 80.0 { return "bold red" }
+        if pct >= 60.0 { return "bold yellow" }
+        return "bold green"
+    }
+    let style = ""
+    for t in tables {
+        let th = t.float("threshold", 0.0)
+        if pct >= th { style = t.str("style", "bold green") }
+    }
+    style
+}
+
+pub fn claude_cost_display_style(m: ModuleConfig, cost: f64) -> str {
+    let tables = m.array_tables("display")
+    if tables.is_empty() {
+        if cost >= 5.0 { return "bold red" }
+        if cost >= 1.0 { return "bold yellow" }
+        return "bold green"
+    }
+    let style = ""
+    for t in tables {
+        let th = t.float("threshold", 0.0)
+        if cost >= th { style = t.str("style", "bold green") }
+    }
+    style
+}
+
+pub fn claude_model_value(ctx: Context, m: ModuleConfig) -> str {
+    let model = ctx.fact("claude_model")
+    if model.is_empty() { return "" }
+    let aliases = m.table("model_aliases") ?? Map.new<str, str>()
+    aliases.get_cloned(model) ?? model
+}
+
+// ---------------------------------------------------------------------------
+// Rendering
+// ---------------------------------------------------------------------------
+
+pub fn module_segment(name: str, ctx: Context, cfg: Config, det: Detection, color: bool) -> str {
+    if !module_active(name, ctx, cfg, det) { return "" }
+    let m = Config.module(cfg, name)
+    let palette = Config.palette_colors(cfg)
+
+    if name == "line_break" { return "\n" }
+    if name == "character" { return character_segment(ctx, m, palette, color) }
+    if name == "fill" {
+        let style = parse_style(m.str("style", "bold black"), palette)
+        return apply_style(style, m.str("symbol", "."), color)
+    }
+    if name == "vcs" { return vcs_segment(ctx, cfg, det, color) }
+    if name == "env_var" { return env_var_segment(ctx, cfg, color) }
+    if name == "custom" { return custom_segment(ctx, cfg, det, color) }
+
+    let vars = module_vars(name, ctx, cfg, det, palette)
+    let fmt = module_format(m, name, det)
+    if fmt.is_empty() { return "" }
+    render_format(fmt, vars, palette, color).0
+}
+
+pub fn module_format(m: ModuleConfig, name: str, det: Detection) -> str {
+    if m.has("format") { return m.str("format", "") }
+    if name == "directory" {
+        if (m.has("repo_root_style") || m.has("before_repo_root_style")) && det.repo_root.is_some() {
+            return m.str("repo_root_format", r#"[$before_root_path]($before_repo_root_style)[$repo_root]($repo_root_style)[$path]($style)[$read_only]($read_only_style) "#)
+        }
+    }
+    module_default_format(name)
+}
+
+pub fn character_segment(ctx: Context, m: ModuleConfig, palette: Map<str, str>, color: bool) -> str {
+    let sym = if ctx.shell == "zsh" && ctx.keymap == "vicmd" {
+        m.str("vimcmd_symbol", "[❮](bold green)")
+    } else if ctx.status == 0u8 {
+        m.str("success_symbol", "[❯](bold green)")
+    } else {
+        m.str("error_symbol", "[❯](bold red)")
+    }
+    let rendered = render_format(sym, Map.new<str, str>(), palette, color).0
+    let fmt = m.str("format", r#"$symbol "#)
+    let vars = Map.new<str, str>()
+    vars.insert("symbol", rendered)
+    vars.insert("style", "")
+    render_format(fmt, vars, palette, color).0
+}
+
+// ---------------------------------------------------------------------------
+// Aggregated modules: env_var, custom, vcs
+// ---------------------------------------------------------------------------
+
+pub fn env_var_names(cfg: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in cfg.modules.keys_view() {
+        if key.starts_with("env_var.") { out.push(key.clone()) }
+    }
+    if out.is_empty() {
+        let m = Config.module(cfg, "env_var")
+        if !m.str("variable", "").is_empty() { out.push("env_var") }
+    }
+    out
+}
+
+fn env_var_value(name: str, ctx: Context, cfg: Config) -> str {
+    let m = Config.module(cfg, name)
+    let variable = if name == "env_var" {
+        m.str("variable", "")
+    } else {
+        m.str("variable", name[8u64..name.len()].clone())
+    }
+    if variable.is_empty() { return "" }
+    if ctx.env.get(variable) is .Some(v) { return v }
+    m.str("default", "")
+}
+
+fn env_var_active(name: str, ctx: Context, cfg: Config) -> bool {
+    let m = Config.module(cfg, name)
+    if m.bool("disabled", false) { return false }
+    !env_var_value(name, ctx, cfg).is_empty()
+}
+
+fn any_env_var_active(ctx: Context, cfg: Config) -> bool {
+    for n in env_var_names(cfg) {
+        if env_var_active(n, ctx, cfg) { return true }
+    }
+    false
+}
+
+fn env_var_segment(ctx: Context, cfg: Config, color: bool) -> str {
+    let palette = Config.palette_colors(cfg)
+    let out = ""
+    for name in env_var_names(cfg) {
+        if !env_var_active(name, ctx, cfg) { continue }
+        let m = Config.module(cfg, name)
+        let vars = Map.new<str, str>()
+        vars.insert("env_value", env_var_value(name, ctx, cfg))
+        vars.insert("symbol", m.str("symbol", "with "))
+        vars.insert("style", m.str("style", "dimmed black"))
+        let fmt = m.str("format", r#"[$env_value]($style) "#)
+        out.push(render_format(fmt, vars, palette, color).0)
+    }
+    out
+}
+
+pub fn custom_names(cfg: Config) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in cfg.modules.keys_view() {
+        if key.starts_with("custom.") { out.push(key.clone()) }
+    }
+    out
+}
+
+fn custom_active(name: str, ctx: Context, cfg: Config) -> bool {
+    let m = Config.module(cfg, name)
+    if m.bool("disabled", false) { return false }
+    ctx.fact("$name.ok") == "1"
+}
+
+fn any_custom_active(_base: str, ctx: Context, cfg: Config) -> bool {
+    for n in custom_names(cfg) {
+        if custom_active(n, ctx, cfg) { return true }
+    }
+    false
+}
+
+fn custom_segment(ctx: Context, cfg: Config, det: Detection, color: bool) -> str {
+    let palette = Config.palette_colors(cfg)
+    let out = ""
+    for name in custom_names(cfg) {
+        if !custom_active(name, ctx, cfg) { continue }
+        let m = Config.module(cfg, name)
+        let vars = Map.new<str, str>()
+        vars.insert("output", ctx.fact(name))
+        vars.insert("symbol", m.str("symbol", ""))
+        vars.insert("style", m.str("style", ""))
+        let fmt = m.str("format", r#"[$symbol($output )]($style)"#)
+        out.push(render_format(fmt, vars, palette, color).0)
+    }
+    let _ = det
+    out
+}
+
+fn vcs_segment(ctx: Context, cfg: Config, det: Detection, color: bool) -> str {
+    let m = Config.module(cfg, "vcs")
+    let kind = det.vcs.clone()
+    if kind.is_empty() { return "" }
+    let template = if kind == "git" { m.str("git_modules", r#"$git_branch$git_commit$git_state$git_metrics$git_status"#) }
+        else if kind == "jj" { m.str("jj_modules", r#"$jj_bookmark$jj_change$jj_metrics$jj_status"#) }
+        else if kind == "hg" { m.str("hg_modules", r#"$hg_branch$hg_state"#) }
+        else if kind == "pijul" { m.str("pijul_modules", r#"$pijul_channel"#) }
+        else if kind == "fossil" { m.str("fossil_modules", r#"$fossil_branch$fossil_metrics"#) }
+        else { "" }
+    if template.is_empty() { return "" }
+    let out = ""
+    for token in template.split("$") {
+        let name = token.trim().clone()
+        if name.is_empty() { continue }
+        if is_known_module(name) { out.push(module_segment(name, ctx, cfg, det, color)) }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Module usage analysis (probe/gather only what the active format uses)
+// ---------------------------------------------------------------------------
+
+fn add_needed(mut out: Vec<str>, name: str) {
+    if name.is_empty() || out.contains(name) { return }
+    out.push(name.clone())
+}
+
+fn add_needed_all(mut out: Vec<str>) {
+    for name in ALL_ORDER { add_needed(mut out, name) }
+    add_needed(mut out, "env_var")
+    add_needed(mut out, "custom")
+}
+
+fn collect_fmt_modules(fmt: str, mut out: Vec<str>) {
+    let i = 0u64
+    while i < fmt.len() {
+        let b = fmt.byte(i)
+        if b == 92u8 && i + 1u64 < fmt.len() { i += 2u64; continue }
+        if b == 36u8 {
+            let braced = i + 1u64 < fmt.len() && fmt.byte(i + 1u64) == 123u8
+            let start = if braced { i + 2u64 } else { i + 1u64 }
+            let end = start
+            while end < fmt.len() && is_module_name_byte(fmt.byte(end)) { end += 1u64 }
+            if end > start {
+                let name = fmt[start..end].clone()
+                if name == "all" {
+                    add_needed_all(mut out)
+                } else if name != "combined" {
+                    add_needed(mut out, name)
+                }
+                i = end
+                if braced && i < fmt.len() && fmt.byte(i) == 125u8 { i += 1u64 }
+                continue
+            }
+        }
+        i += 1u64
+    }
+}
+
+fn is_module_name_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+/// Modules referenced by the format(s) that will be rendered for this invocation.
+priv fn modules_needed(cfg: Config, profile: str, right: bool, continuation: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    if continuation {
+        collect_fmt_modules(cfg.continuation_prompt, mut out)
+        return out
+    }
+    if right {
+        if !cfg.right_format.is_empty() { collect_fmt_modules(cfg.right_format, mut out) }
+        return out
+    }
+    if !profile.is_empty() {
+        let direct = cfg.profiles.get_view(profile.clone())
+        let named = cfg.profiles.get_view("${profile}.format")
+        if direct is .Some(fmt) {
+            collect_fmt_modules(fmt, mut out)
+            return out
+        }
+        if named is .Some(fmt) {
+            collect_fmt_modules(fmt, mut out)
+            return out
+        }
+        if profile == "claude-code" {
+            collect_fmt_modules(r#"$claude_model$git_branch$claude_context$claude_cost"#, mut out)
+            return out
+        }
+    }
+    let base = if cfg.format.is_empty() { r#"$all"# } else { cfg.format.clone() }
+    collect_fmt_modules(base, mut out)
+    out
+}

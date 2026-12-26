@@ -1,0 +1,272 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Starship-compatible style strings rendered to ANSI SGR sequences.
+namespace rook
+
+pub struct Style {
+    pub bold: bool = false
+    pub dimmed: bool = false
+    pub italic: bool = false
+    pub underline: bool = false
+    pub blink: bool = false
+    pub inverse: bool = false
+    pub fg: Option<str> = .None
+    pub bg: Option<str> = .None
+}
+
+pub fn Style.empty() -> Style {
+    Style {}
+}
+
+pub fn Style.is_plain(s: Style) -> bool {
+    !s.bold && !s.dimmed && !s.italic && !s.underline && !s.blink && !s.inverse && s.fg.is_none() && s.bg.is_none()
+}
+
+/// Parse a Starship style string such as `bold #78b89b`, `fg:green bg:#2b2b2b`,
+/// `bold italic fg:27`, or a palette name like `bold forest`.
+pub fn parse_style(spec: str, palette: Map<str, str>) -> Style {
+    let s = Style {}
+    for raw in spec.split(" ") {
+        let tok = raw.trim()
+        if tok.is_empty() { continue }
+        let low = ascii_lower(tok)
+        if low == "bold" || low == "b" {
+            s.bold = true
+        } else if low == "dimmed" || low == "dim" {
+            s.dimmed = true
+        } else if low == "italic" || low == "i" {
+            s.italic = true
+        } else if low == "underline" || low == "u" {
+            s.underline = true
+        } else if low == "blink" {
+            s.blink = true
+        } else if low == "inverse" || low == "reversed" {
+            s.inverse = true
+        } else if low == "none" || low == "reset" || low == "normal" {
+            s = Style {}
+        } else if low.starts_with("fg:") {
+            let color = resolve_color(low[3u64..low.len()].clone(), palette)
+            if color.is_some() { s.fg = color }
+        } else if low.starts_with("bg:") {
+            let color = resolve_color(low[3u64..low.len()].clone(), palette)
+            if color.is_some() { s.bg = color }
+        } else if low == "on" {
+            // Starship advanced config allows `green on blue`
+            s.bg = s.fg.clone()
+        } else {
+            let color = resolve_color(low, palette)
+            if color.is_some() {
+                if s.fg.is_none() {
+                    s.fg = color
+                } else {
+                    s.bg = color
+                }
+            }
+        }
+    }
+    s
+}
+
+/// Resolve a named, numeric (256-color), `#RRGGBB` or palette color to its canonical spelling.
+/// Named colors stay names (`red`, `bright-red`); numeric colors stay digit strings (256-color).
+pub fn resolve_color(name: str, palette: Map<str, str>) -> Option<str> {
+    let key = ascii_lower(name.trim())
+    if key.is_empty() || key == "none" || key == "reset" { return .None }
+    let pal = palette.get_cloned(key)
+    if pal is .Some(v) { return resolve_color(v, palette) }
+    if key.starts_with("#") { return .Some(key) }
+    if is_ascii_digits(key) { return .Some(key) }
+    let canonical = canonical_color_name(key)
+    if canonical is .Some(c) { return .Some(c) }
+    .None
+}
+
+priv fn canonical_color_name(name: str) -> Option<str> {
+    match name {
+        "black" => .Some("black"),
+        "red" => .Some("red"),
+        "green" => .Some("green"),
+        "yellow" => .Some("yellow"),
+        "blue" => .Some("blue"),
+        "purple" | "magenta" => .Some("purple"),
+        "cyan" => .Some("cyan"),
+        "white" => .Some("white"),
+        "bright-black" | "bright_black" | "gray" | "grey" => .Some("bright-black"),
+        "bright-red" | "bright_red" => .Some("bright-red"),
+        "bright-green" | "bright_green" => .Some("bright-green"),
+        "bright-yellow" | "bright_yellow" => .Some("bright-yellow"),
+        "bright-blue" | "bright_blue" => .Some("bright-blue"),
+        "bright-purple" | "bright_purple" | "bright-magenta" => .Some("bright-purple"),
+        "bright-cyan" | "bright_cyan" => .Some("bright-cyan"),
+        "bright-white" | "bright_white" => .Some("bright-white"),
+        _ => .None,
+    }
+}
+
+priv fn basic_color_code(name: str, background: bool) -> Option<u64> {
+    let idx: u64 = match name {
+        "black" => 0,
+        "red" => 1,
+        "green" => 2,
+        "yellow" => 3,
+        "blue" => 4,
+        "purple" => 5,
+        "cyan" => 6,
+        "white" => 7,
+        "bright-black" => 8,
+        "bright-red" => 9,
+        "bright-green" => 10,
+        "bright-yellow" => 11,
+        "bright-blue" => 12,
+        "bright-purple" => 13,
+        "bright-cyan" => 14,
+        "bright-white" => 15,
+        _ => return .None,
+    }
+    if background {
+        if idx < 8u64 { .Some(40u64 + idx) } else { .Some(100u64 + idx - 8u64) }
+    } else {
+        if idx < 8u64 { .Some(30u64 + idx) } else { .Some(90u64 + idx - 8u64) }
+    }
+}
+
+priv fn is_ascii_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
+priv fn push_code(move out: std.bytes.Bytes, first: bool, code: str) -> (std.bytes.Bytes, bool) {
+    if !first { out.push_byte(59u8) }
+    out.push_str(code)
+    (out, false)
+}
+
+/// Build the SGR prefix for a style, or an empty string when plain.
+pub fn style_prefix(s: Style) -> str {
+    if s.is_plain() { return "" }
+    let out = std.bytes.Bytes.new()
+    out.push_str("\x1b[")
+    let first = true
+    if s.bold { let r = push_code(move out, first, "1"); out = r.0; first = r.1 }
+    if s.dimmed { let r = push_code(move out, first, "2"); out = r.0; first = r.1 }
+    if s.italic { let r = push_code(move out, first, "3"); out = r.0; first = r.1 }
+    if s.underline { let r = push_code(move out, first, "4"); out = r.0; first = r.1 }
+    if s.blink { let r = push_code(move out, first, "5"); out = r.0; first = r.1 }
+    if s.inverse { let r = push_code(move out, first, "7"); out = r.0; first = r.1 }
+    if s.fg is .Some(fg) {
+        let r = push_code(move out, first, color_code(fg, false))
+        out = r.0; first = r.1
+    }
+    if s.bg is .Some(bg) {
+        let r = push_code(move out, first, color_code(bg, true))
+        out = r.0; first = r.1
+    }
+    out.push_byte(109u8)
+    out.to_str() ?? ""
+}
+
+pub fn style_reset() -> str { "\x1b[0m" }
+
+pub fn apply_style(s: Style, move text: str, enabled: bool) -> str {
+    if !enabled || text.is_empty() || s.is_plain() { return text }
+    let out: str = style_prefix(s)
+    out.push(text)
+    out.push(style_reset())
+    out
+}
+
+priv fn color_code(color: str, background: bool) -> str {
+    let base: u64 = if background { 48 } else { 38 }
+    if color.starts_with("#") && color.len() == 7 {
+        let r = hex_byte(color, 1u64)
+        let g = hex_byte(color, 3u64)
+        let b = hex_byte(color, 5u64)
+        return "$base;2;$r;$g;$b"
+    }
+    if basic_color_code(color, background) is .Some(code) { return "${code}" }
+    // Numeric colors are always ANSI 256-color indices (Starship uses 38;5;N / 48;5;N).
+    let n: Option<u64> = (try std.num.parse_u64(color)).ok()
+    if n is .Some(v) && v <= 255u64 { return "$base;5;$v" }
+    "39"
+}
+
+priv fn hex_byte(s: str, at: u64) -> u8 {
+    let hi = hex_digit(s.byte(at))
+    let lo = hex_digit(s.byte(at + 1u64))
+    hi * 16u8 + lo
+}
+
+priv fn hex_digit(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 { return b - 48u8 }
+    if b >= 97u8 && b <= 102u8 { return b - 87u8 }
+    if b >= 65u8 && b <= 70u8 { return b - 55u8 }
+    0u8
+}
+
+pub fn ascii_upper(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 97u8 && b <= 122u8 {
+            out.push_byte(b - 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? s
+}
+
+/// Wrap each ANSI SGR sequence with shell-specific non-printing markers
+/// (bash: `\[`..`\]`; zsh: `%{`..`%}`), matching Starship's prompt output.
+pub fn wrap_escapes(move s: str, shell: str) -> str {
+    let open = ""
+    let close = ""
+    if shell == "bash" {
+        open = r#"\["#
+        close = r#"\]"#
+    } else if shell == "zsh" {
+        open = "%{"
+        close = "%}"
+    } else {
+        return s
+    }
+    if !s.contains("\x1b[") { return s }
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8u64)
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 27u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 91u8 {
+            let start = i
+            i += 2u64
+            while i < s.len() {
+                let c = s.byte(i)
+                i += 1u64
+                if c >= 64u8 && c <= 126u8 { break }
+            }
+            out.push_str(open)
+            for k in start..i { out.push_byte(s.byte(k)) }
+            out.push_str(close)
+            continue
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    out.to_str() ?? s
+}

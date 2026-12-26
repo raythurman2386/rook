@@ -1,0 +1,640 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Host entry point for `rook` — the only file owning I/O, clocks and subprocesses.
+//! Rendering, configuration parsing, formatting and CLI parsing are pure `rook` functions.
+namespace rook
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        run_host(std.os.args())
+    }
+}
+
+priv fn write_str(s: str) -> bool needs { std.sys.Stdio } {
+    let b = std.bytes.of_str(s)
+    try { std.sys.Stdio.write_out_or_broken_pipe(b.view_of())? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn write_line(s: str) -> bool needs { std.sys.Stdio } {
+    write_str("$s\n")
+}
+
+priv fn warn_err(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+
+/// `std.os.args()` already omits the program name: `args[0]` is the first user argument.
+priv fn run_host(move args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let cmd = parse_cli(move args)
+    execute(cmd)
+}
+
+priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match move cmd {
+        CliCommand.Version => {
+            let _ = write_line("rook $VERSION")
+            0
+        }
+        CliCommand.Help => {
+            let _ = write_str(HELP_TEXT)
+            0
+        }
+        CliCommand.Time => {
+            let _ = write_line("${std.time.wall_ns() / 1_000_000}")
+            0
+        }
+        CliCommand.Session => {
+            let seed: u64 = (std.time.wall_ns() / 1000).to_u64()
+            let _ = write_line(session_key(seed))
+            0
+        }
+        CliCommand.Init { shell, full: _ } => {
+            match init_script(shell, "rook") {
+                .Some(script) => { let _ = write_str(script); 0 }
+                .None => {
+                    warn_err("rook: unsupported shell '$shell' (supported: ${supported_shells()})")
+                    1
+                }
+            }
+        }
+        CliCommand.Completions { shell } => {
+            match completions_script(shell, "rook") {
+                .Some(script) => { let _ = write_str(script); 0 }
+                .None => {
+                    warn_err("rook: unsupported shell '$shell' for completions (supported: bash, zsh, fish, powershell, elvish, nushell)")
+                    1
+                }
+            }
+        }
+        CliCommand.Module { name, list, path } => {
+            if list {
+                let _ = write_line("Supported modules list")
+                let _ = write_line("----------------------")
+                for m in all_modules() { let _ = write_line(m) }
+                return 0
+            }
+            if name.is_empty() {
+                warn_err("rook: module name required (or --list)")
+                return 2
+            }
+            let ctx = build_context(.None, .None, .None, path, .None, .None, false)
+            let cfg = load_config(env_map(), .None)
+            let needed: Vec<str> = [name.clone()]
+            let (c2, cfg2, det, _color) = complete_context(ctx, move cfg, "", needed, .None, false)
+            let _ = write_str(module_segment(name, c2, cfg2, det, true))
+            0
+        }
+        CliCommand.PrintConfig { default_only, keys } => {
+            print_config_command(default_only, keys)
+        }
+        CliCommand.Preset { name, list, output, force } => {
+            preset_command(name, list, output, force)
+        }
+        CliCommand.Config { key, value } => config_command(key, value),
+        CliCommand.Toggle { name, value } => toggle_command(name, value),
+        CliCommand.BugReport => bug_report_command(),
+        CliCommand.Explain { props } => explain_command(props),
+        CliCommand.Timings { props } => timings_command(props),
+        CliCommand.Statusline { provider, props } => statusline_command(provider, props),
+        CliCommand.Prompt { right, continuation, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color } =>
+            run_prompt(right, continuation, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color),
+    }
+}
+
+priv const HELP_TEXT: str = r##"
+Rook v0.2.0 — a Starship-compatible cross-shell prompt written in pure Blood.
+
+Usage: rook <command> [options]
+
+Commands:
+  prompt              Print the prompt (also the default when flags are given)
+    --right           Print right-format prompt
+    --continuation    Print continuation prompt (PS2)
+    --profile NAME    Render [profiles.NAME] format
+    --status N        Override last exit status
+    --cmd-duration N  Override command duration (ms)
+    --jobs N          Override background job count
+    --path DIR        Override working directory
+    --keymap NAME     Override vim keymap
+    --terminal-width N Override terminal width (for $fill)
+    --no-color        Disable ANSI colors
+  init SHELL          Print shell init hook (bash, zsh, fish, powershell, elvish, tcsh, xonsh, nushell, ion, cmd)
+  module NAME         Print one module (--list for all)
+  print-config        Print active TOML config (--default for shipped defaults)
+  explain             Explain which modules render right now
+  timings             Per-module render timings
+  preset [NAME]       Print a preset TOML (--list, -o FILE, --force)
+  config [KEY VAL]    Show config path, or set KEY=VAL preserving comments
+  toggle MODULE       Flip [MODULE].disabled in your config file
+  session             Print a random session key
+  completions SHELL   Print shell completions
+  statusline PROVIDER Print statusline profile (claude-code)
+  bug-report          Print diagnostic information for bug reports
+  time                Print current Unix time in milliseconds
+  version, -V         Print version
+"##
+
+priv fn run_prompt(
+    right: bool,
+    continuation: bool,
+    profile: str,
+    status: Option<u64>,
+    duration_ms: Option<u64>,
+    jobs: Option<u64>,
+    path: Option<str>,
+    shell: Option<str>,
+    keymap: str,
+    terminal_width: Option<u64>,
+    no_color: bool,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let ctx0 = build_context(status, duration_ms, jobs, path, shell, terminal_width, no_color)
+    ctx0.keymap = keymap.clone()
+    let env = env_map()
+    let cfg = load_config(env, .None)
+    let needed = modules_needed(cfg, profile, right, continuation)
+    let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, profile, needed, .None, right)
+    let target = if right {
+        Target.Right
+    } else if continuation {
+        Target.Continuation { name: ctx.shell.clone() }
+    } else if !profile.is_empty() {
+        Target.Profile { name: profile.clone() }
+    } else {
+        Target.Main
+    }
+    let _ = write_str(render_prompt(ctx, cfg, det, target, color))
+    0
+}
+
+/// Fill in versions, facts, hostname/localip/username and clock text on a base context.
+priv fn complete_context(
+    ctx: Context,
+    move cfg: Config,
+    profile: str,
+    needed: Vec<str>,
+    extra_facts: Option<Map<str, str>>,
+    right: bool,
+) -> (Context, Config, Detection, bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let want_status = format_mentions_git_status(cfg, profile, right)
+    let det = detect_with_options(ctx.cwd, want_status)
+    let f0 = Map.new<str, str>()
+    let versions = gather_versions(ctx, cfg, det, needed, mut f0)
+    let facts = gather_facts(ctx, cfg, det, mut versions, needed)
+    for k in f0.keys_view() {
+        let .Some(v) = f0.get_cloned(k) else { continue }
+        facts.insert(k.clone(), v)
+    }
+    if extra_facts is .Some(extra) {
+        for k in extra.keys_view() {
+            let .Some(v) = extra.get_cloned(k) else { continue }
+            facts.insert(k.clone(), v)
+        }
+    }
+    let c = ctx.clone()
+    c.versions = versions
+    c.facts = facts
+    c.hostname = c.facts.get_cloned("hostname") ?? (Context.get(ctx, "HOSTNAME") ?? "")
+    c.localip = c.facts.get_cloned("localip") ?? ""
+    c.username = c.facts.get_cloned("username") ?? (Context.get(ctx, "USER") ?? "")
+    if right { c.right = true }
+    c.right = right || c.right
+
+    let tm = Config.module(cfg, "time")
+    let use_12hr = tm.bool("use_12hr", false)
+    let t = std.sys.Clock.wall()
+    let local_dt = try { std.time.local(t)? } catch { std.sys.IoError { .. } => std.time.utc(t) }
+    if use_12hr {
+        c.clock_text = format_clock_12h(c.now_ms)
+    } else {
+        let tf = normalize_time_format(tm.str("time_format", "%T"))
+        c.clock_text = std.time.format_civil(local_dt, tf)
+    }
+    let term = c.env.get("TERM") ?? ""
+    let color = !c.no_color && c.env.get("NO_COLOR").is_none() && term != "dumb"
+    (c, cfg, det, color)
+}
+
+priv fn format_mentions_git_status(cfg: Config, profile: str, right: bool) -> bool {
+    if module_disabled(cfg, "git_status") && module_disabled(cfg, "vcs") { return false }
+    let pfmt = if profile.is_empty() { "" } else { cfg.profiles.get_cloned("${profile}.format") ?? "" }
+    for f in [cfg.format.clone(), cfg.right_format.clone(), pfmt] {
+        if f.contains("git_status") || f.contains("vcs") || f.contains("$$all") || f.contains("git_metrics") { return true }
+    }
+    right && cfg.right_format.contains("git_status")
+}
+
+priv fn env_map() -> std.sys.EnvMap needs { std.sys.Env } {
+    std.sys.Env.snapshot()
+}
+
+priv fn config_path(env: std.sys.EnvMap) -> str {
+    let explicit = env.get("ROOK_CONFIG") ?? ""
+    if !explicit.is_empty() { return explicit }
+    let star = env.get("STARSHIP_CONFIG") ?? ""
+    if !star.is_empty() { return star }
+    let xdg = env.get("XDG_CONFIG_HOME") ?? ""
+    if !xdg.is_empty() { return "$xdg/rook.toml" }
+    let home = env.get("HOME") ?? ""
+    "$home/.config/rook.toml"
+}
+
+priv fn load_raw_config(env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs } {
+    let path = config_path(env)
+    try { Option.Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn load_config(env: std.sys.EnvMap, extra_overlay: Option<str>) -> Config needs { std.sys.Fs } {
+    let cfg = parse_config("", "<default>") ?? fallback_config()
+    if load_raw_config(env) is .Some(text) {
+        let path = config_path(env)
+        cfg = overlay_config(move cfg, text, path) ?? fallback_config()
+    }
+    if extra_overlay is .Some(extra) {
+        cfg = overlay_config(move cfg, extra, "<cli>") ?? fallback_config()
+    }
+    cfg
+}
+
+priv fn build_context(
+    status: Option<u64>,
+    duration_ms: Option<u64>,
+    jobs: Option<u64>,
+    path: Option<str>,
+    shell: Option<str>,
+    terminal_width: Option<u64>,
+    no_color: bool,
+) -> Context needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let env = env_map()
+    let cwd_str = if path is .Some(p) {
+        p.clone()
+    } else {
+        try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => env.get("PWD") ?? "/" }
+    }
+    let st = if status is .Some(s) {
+        s
+    } else {
+        (try std.num.parse_u64(env.get("ROOK_STATUS") ?? "0")).ok() ?? 0u64
+    }
+    let dur = if duration_ms is .Some(d) {
+        d
+    } else {
+        (try std.num.parse_u64(env.get("ROOK_DURATION") ?? "0")).ok() ?? 0u64
+    }
+    let jb = if jobs is .Some(j) {
+        j
+    } else {
+        (try std.num.parse_u64(env.get("ROOK_JOBS") ?? "0")).ok() ?? 0u64
+    }
+    let sh = if shell is .Some(sname) && !sname.is_empty() {
+        sname.clone()
+    } else {
+        env.get("ROOK_SHELL") ?? env.get("STARSHIP_SHELL") ?? "bash"
+    }
+    let width: u64 = if terminal_width is .Some(w) && w > 0u64 {
+        w
+    } else {
+        let cols = env.get("COLUMNS") ?? ""
+        let parsed = (try std.num.parse_u64(cols)).ok() ?? 80u64
+        if parsed == 0u64 { 80u64 } else { parsed }
+    }
+    let now_ms: u64 = (std.time.wall_ns() / 1_000_000).to_u64()
+    let c = Context.default()
+    c.cwd = cwd_str
+    c.home = env.get("HOME") ?? ""
+    c.status = if st > 255u64 { 255u8 } else { st.to_u8() }
+    c.duration_ms = dur
+    c.jobs = jb
+    c.shell = sh
+    c.now_ms = now_ms
+    c.clock_text = ""
+    c.right = false
+    c.keymap = ""
+    c.no_color = no_color
+    c.terminal_width = width
+    c.env = env
+    c.versions = Map.new<str, str>()
+    c.facts = Map.new<str, str>()
+    c
+}
+
+// ---------------------------------------------------------------------------
+// explain / timings / statusline
+// ---------------------------------------------------------------------------
+
+priv fn gather_prompt_state(move props: Vec<str>) -> (Context, Config, Detection, bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let cmd = parse_props(move props)
+    match move cmd {
+        CliCommand.Prompt { right, continuation: _, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color } => {
+            let ctx0 = build_context(status, duration_ms, jobs, path, shell, terminal_width, no_color)
+            ctx0.keymap = keymap.clone()
+            let env = env_map()
+            let cfg = load_config(env, .None)
+            let needed = modules_needed(cfg, profile, right, false)
+            let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, profile, needed, .None, right)
+            (ctx, cfg, det, color, profile)
+        }
+        _ => {
+            let ctx0 = build_context(.None, .None, .None, .None, .None, .None, false)
+            let env = env_map()
+            let cfg = load_config(env, .None)
+            let needed = modules_needed(cfg, "", false, false)
+            let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, "", needed, .None, false)
+            (ctx, cfg, det, color, "")
+        }
+    }
+}
+
+priv fn explain_command(move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let (ctx, cfg, det, color, _profile) = gather_prompt_state(move props)
+    let _ = write_line("")
+    let _ = write_line(" Here's a breakdown of your prompt:")
+    let names: Vec<str> = []
+    let segs: Vec<str> = []
+    let maxw = 0u64
+    for name in all_order_modules() {
+        if !module_active(name, ctx, cfg, det) { continue }
+        if name == "line_break" { continue }
+        let seg = module_segment(name, ctx, cfg, det, color)
+        if seg.is_empty() { continue }
+        let w = visible_width(seg)
+        if w > maxw { maxw = w }
+        names.push(name.clone())
+        segs.push(seg)
+    }
+    for i in 0..names.len() {
+        let seg = segs[i].clone()
+        let w = visible_width(seg)
+        let pad_n = if maxw > w { maxw - w } else { 0u64 }
+        let pad = repeat_str(" ", pad_n + 3u64)
+        let _ = write_line(" $seg$pad-  ${module_description(names[i].clone())}")
+    }
+    0
+}
+
+priv fn timings_command(move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let (ctx, cfg, det, color, _profile) = gather_prompt_state(move props)
+    let _ = write_line("")
+    let _ = write_line(" Here are the timings of modules in your prompt (>=1ms or output):")
+    for name in all_order_modules() {
+        if !module_active(name, ctx, cfg, det) { continue }
+        let t0 = std.sys.Clock.now()
+        let seg = module_segment(name, ctx, cfg, det, color)
+        let t1 = std.sys.Clock.now()
+        if seg.is_empty() { continue }
+        let us = if t1 >= t0 { (t1 - t0) / 1000u64 } else { 0u64 }
+        let tstr = if us >= 1000u64 { "${us / 1000u64}ms" } else if us == 0u64 { "<1ms" } else { "${us}us" }
+        let escaped = seg.replace("\n", "\\n")
+        let _ = write_line(" $name  -  $tstr  -   \"$escaped\"")
+    }
+    0
+}
+
+priv fn statusline_command(provider: str, move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if provider != "claude-code" {
+        warn_err("rook: unsupported statusline provider '$provider' (supported: claude-code)")
+        return 2
+    }
+    let extra = Map.new<str, str>()
+    // Read optional Claude Code statusline JSON from stdin.
+    let stdin_text: Option<str> = try { Option.Some(std.sys.Stdio.read_all_bytes(1_000_000u64).to_str()?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => .None,
+    }
+    if stdin_text is .Some(text) && !text.trim().is_empty() {
+        let model = parse_claude_model(text)
+        let cost = parse_claude_cost(text)
+        let ctxp = parse_claude_context(text)
+        if !model.is_empty() { extra.insert("claude_model", model) }
+        if !cost.is_empty() { extra.insert("claude_cost", cost) }
+        if !ctxp.is_empty() { extra.insert("claude_context", ctxp) }
+    }
+    let cmd = parse_props(move props)
+    let d_status: Option<u64> = .None
+    let d_dur: Option<u64> = .None
+    let d_jobs: Option<u64> = .None
+    let d_path: Option<str> = .None
+    let d_shell: Option<str> = .None
+    let d_tw: Option<u64> = .None
+    let (right, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color) = match move cmd {
+        CliCommand.Prompt { right, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color, .. } =>
+            (right, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color),
+        _ => (false, "", d_status, d_dur, d_jobs, d_path, d_shell, "", d_tw, false),
+    }
+    let chosen = if profile.is_empty() { "claude-code" } else { profile };
+    let ctx0 = build_context(status, duration_ms, jobs, path, shell, terminal_width, no_color)
+    ctx0.keymap = keymap.clone()
+    let env = env_map()
+    let cfg = load_config(env, .None)
+    let needed = modules_needed(cfg, chosen.clone(), false, false)
+    let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, chosen.clone(), needed, .Some(extra), right)
+    let _ = write_str(render_prompt_raw(ctx, cfg, det, Target.Profile { name: chosen }, color))
+    0
+}
+
+// ---------------------------------------------------------------------------
+// print-config / preset / config / toggle / bug-report
+// ---------------------------------------------------------------------------
+
+priv fn print_config_command(default_only: bool, keys: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let env = env_map()
+    let text = if default_only { DEFAULT_PRINT_CONFIG } else { load_raw_config(env) ?? DEFAULT_PRINT_CONFIG }
+    if keys.is_empty() {
+        let _ = write_str(text)
+        if !text.ends_with("\n") { let _ = write_str("\n") }
+        return 0
+    }
+    for key in keys {
+        if key == "format" || key == "right_format" || key == "continuation_prompt" || key == "add_newline" || key == "scan_timeout" || key == "command_timeout" || key == "palette" || key == "follow_symlinks" {
+            let mut_val = extract_top_value(text, key)
+            if mut_val.is_empty() && !default_only { mut_val = extract_top_value(DEFAULT_PRINT_CONFIG, key) }
+            if !mut_val.is_empty() { let _ = write_line(mut_val) }
+        } else if !key.starts_with("$") {
+            let mut_sec = extract_section(text, key)
+            if mut_sec.is_empty() && !default_only { mut_sec = extract_section(DEFAULT_PRINT_CONFIG, key) }
+            if !mut_sec.is_empty() { let _ = write_str(mut_sec); let _ = write_str("\n") }
+        }
+    }
+    0
+}
+
+priv fn extract_top_value(text: str, key: str) -> str {
+    for line in text.lines() {
+        let t = line.trim().clone()
+        if t.starts_with(key) {
+            let rest = t[key.len()..t.len()].trim().clone()
+            if rest.starts_with("=") { return line.clone() }
+        }
+    }
+    ""
+}
+
+priv fn extract_section(text: str, key: str) -> str {
+    let header = "[$key]"
+    let out = ""
+    let inside = false
+    for line in text.lines() {
+        let t = line.trim().clone()
+        if t == header { inside = true; out.push(line); out.push("\n"); continue }
+        if inside {
+            if t.starts_with("[") && t.ends_with("]") { break }
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}
+
+priv fn preset_command(name: str, list: bool, output: str, force: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if list {
+        for n in preset_names() { let _ = write_line(n) }
+        return 0
+    }
+    if name.is_empty() {
+        warn_err("rook: preset name required (or --list)")
+        return 2
+    }
+    match preset_text(name) {
+        .Some(text) => {
+            if output.is_empty() {
+                let _ = write_str(text)
+                0
+            } else {
+                let exists: bool = (try std.sys.Fs.exists(output)).ok() ?? false
+                if exists && !force {
+                    warn_err("rook: '$output' already exists (use --force to overwrite)")
+                    return 1
+                }
+                write_config_file(output, text)
+            }
+        }
+        .None => {
+            warn_err("rook: unknown preset '$name' (use `rook preset --list`)")
+            1
+        }
+    }
+}
+
+priv fn bug_report_command() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let env = env_map()
+    let path = config_path(env)
+    let _ = write_line("rook version: $VERSION")
+    let _ = write_line("config path: $path")
+    let raw = load_raw_config(env)
+    if raw is .Some(_) { let _ = write_line("config present: yes") } else { let _ = write_line("config present: no") }
+    let shell_name = env.get("ROOK_SHELL") ?? env.get("SHELL") ?? "unknown"
+    let _ = write_line("shell: $shell_name")
+    let os = read_os_release_line()
+    let _ = write_line("os: $os")
+    let term = env.get("TERM") ?? "unknown"
+    let cols = env.get("COLUMNS") ?? "80"
+    let _ = write_line("terminal: $term ($cols cols)")
+    let _ = write_line("modules: ${all_modules().len()}")
+    0
+}
+
+priv fn read_os_release_line() -> str needs { std.sys.Fs } {
+    let line = find_ini_string(read_quiet_os(), "PRETTY_NAME")
+    if line.is_empty() { "unknown" } else { line }
+}
+
+priv fn read_quiet_os() -> str needs { std.sys.Fs } {
+    let r: Option<str> = (try std.sys.Fs.read_text("/etc/os-release")).ok()
+    r ?? ""
+}
+
+priv fn config_command(key: str, value: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let env = env_map()
+    let path = config_path(env)
+    if key.is_empty() {
+        let _ = write_line(path)
+        return 0
+    }
+    if value.is_empty() {
+        let text = load_raw_config(env) ?? DEFAULT_CONFIG.clone()
+        let _ = write_line(text)
+        return 0
+    }
+    let raw = if value == "true" || value == "false" || value.starts_with("'") || value.starts_with("\"") || value.starts_with("[") {
+        value
+    } else if is_ascii_uint(value) {
+        value
+    } else {
+        toml_string_literal(value)
+    }
+    let current = load_raw_config(env) ?? DEFAULT_CONFIG.clone()
+    let updated: Result<str, toml.EditError> = try toml.set_value(current, key, raw)
+    match updated {
+        .Ok(next) => write_config_file(path, next),
+        .Err(e) => {
+            warn_err("rook: config edit failed: $e")
+            1
+        }
+    }
+}
+
+priv fn write_config_file(path: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        let made: bool = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+        if !made { warn_err("rook: could not create config directory '$dir'") }
+    }
+    let bytes = std.bytes.of_str(text)
+    try { std.sys.Fs.write_atomic(path, bytes.view_of())? } catch {
+        std.sys.IoError { kind, path: p } => {
+            warn_err("rook: cannot write config '$p': $kind")
+            return 1
+        }
+    }
+    0
+}
+
+priv fn toggle_command(name: str, value: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    if name.is_empty() {
+        warn_err("rook: toggle requires a module name")
+        return 2
+    }
+    let env = env_map()
+    let cfg = load_config(env, .None)
+    let key = if value == "disabled" { "$name.disabled" } else { "$name.$value" }
+    let cur = Config.module(cfg, name).bool("disabled", false)
+    let next_val = if value == "disabled" { if cur { "false" } else { "true" } } else { "true" }
+    let current = load_raw_config(env) ?? DEFAULT_CONFIG.clone()
+    let updated: Result<str, toml.EditError> = try toml.set_value(current, key, next_val)
+    match updated {
+        .Ok(next) => write_config_file(config_path(env), next),
+        .Err(e) => {
+            warn_err("rook: toggle failed: $e")
+            1
+        }
+    }
+}
+
+priv fn toml_string_literal(s: str) -> str {
+    let fallback = "'$s'"
+    toml.set_string_with("k = ''", "k", s, toml.Spec.V1_1) ?? fallback
+}
+
+priv fn session_key(seed: u64) -> str {
+    let x = seed % 4_000_000_000u64 + 1u64
+    let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    let out = ""
+    for _ in 0..16 {
+        x = (x * 1_103_515_245u64 + 12_345u64) % 4_294_967_296u64
+        let idx = (x / 65_536u64) % 62u64
+        out.push(alphabet[idx..idx + 1u64])
+    }
+    out
+}
+
+priv fn is_ascii_uint(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}

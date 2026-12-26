@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Shell integration scripts emitted by `rook init <shell>` and `rook completions`.
+namespace rook
+
+pub fn init_script(shell: str, binary: str) -> Option<str> {
+    match shell {
+        "bash" => .Some(bash_init(binary)),
+        "zsh" => .Some(zsh_init(binary)),
+        "fish" => .Some(fish_init(binary)),
+        "powershell" | "pwsh" => .Some(powershell_init(binary)),
+        "elvish" => .Some(elvish_init(binary)),
+        "tcsh" => .Some(tcsh_init(binary)),
+        "xonsh" => .Some(xonsh_init(binary)),
+        "nu" | "nushell" => .Some(nushell_init(binary)),
+        "ion" => .Some(ion_init(binary)),
+        "cmd" => .Some(cmd_init(binary)),
+        _ => .None,
+    }
+}
+
+pub fn supported_shells() -> str {
+    "bash, zsh, fish, powershell, elvish, tcsh, xonsh, nushell, ion, cmd"
+}
+
+pub fn completions_script(shell: str, binary: str) -> Option<str> {
+    let commands = "prompt init module print-config explain timings session preset config toggle time completions statusline bug-report version"
+    match shell {
+        "bash" => .Some("complete -W \"$commands\" $binary\n"),
+        "zsh" => .Some("#compdef $binary\n_arguments '1:command:($commands)' '*::arg:->args'\n"),
+        "fish" => .Some("complete -c $binary -f -n '__fish_use_subcommand' -a '$commands'\n"),
+        "powershell" => {
+            let script = r##"Register-ArgumentCompleter -Native -CommandName __BIN__ -ScriptBlock { param($wordToComplete, $commandAst, $cursorPosition) @('__CMDS__'.Split(' ')) | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) } }
+"##
+            .replace("__BIN__", binary).replace("__CMDS__", commands)
+            .clone()
+            Option.Some(script)
+        }
+        "elvish" => {
+            let script = r##"set edit:completion:arg-completer[__BIN__] = { |@words| put __CMDS__ | each { |c| edit:complex-candidate $c } }
+"##
+            .replace("__BIN__", binary).replace("__CMDS__", commands).clone()
+            Option.Some(script)
+        }
+        "nushell" | "nu" => .Some("export extern \"$binary\" [ command?: string ]\n"),
+        _ => .None,
+    }
+}
+
+priv fn bash_init(bin: str) -> str {
+    let script = r##"# rook shell integration (bash)
+if [ -z "${__ROOK_BASH_HOOKED:-}" ]; then
+    __ROOK_BASH_HOOKED=1
+    __rook_start_us=
+    __rook_preexec_done=
+    __rook_in_prompt=
+
+    __rook_preexec() {
+        if [ -n "$__rook_in_prompt" ] || [ -n "$__rook_preexec_done" ]; then return; fi
+        __rook_preexec_done=1
+        __rook_start_us="${EPOCHREALTIME//./}"
+    }
+
+    __rook_precmd() {
+        local st=$?
+        __rook_in_prompt=1
+        local now_us duration_ms=0 jobs_n
+        now_us="${EPOCHREALTIME//./}"
+        if [ -n "$__rook_start_us" ] && [ "$now_us" -gt "$__rook_start_us" ] 2>/dev/null; then
+            duration_ms=$(( (now_us - __rook_start_us) / 1000 ))
+        fi
+        jobs_n=$(jobs -p 2>/dev/null | wc -l)
+        export ROOK_STATUS=$st ROOK_DURATION=$duration_ms ROOK_JOBS=$jobs_n ROOK_SHELL=bash
+        __rook_start_us=
+        __rook_preexec_done=
+        __rook_in_prompt=
+    }
+
+    PROMPT_COMMAND="__rook_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+    trap '__rook_preexec' DEBUG
+    PS1='$(__ROOK_BIN prompt)'
+    PS2='$(__ROOK_BIN prompt --continuation)'
+fi
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn zsh_init(bin: str) -> str {
+    let script = r##"# rook shell integration (zsh)
+autoload -Uz add-zsh-hook
+zmodload zsh/datetime 2>/dev/null
+zmodload zsh/parameter 2>/dev/null
+typeset -g __rook_start=0
+
+__rook_preexec() {
+    __rook_start=$EPOCHREALTIME
+}
+
+__rook_precmd() {
+    local st=$?
+    local now=$EPOCHREALTIME
+    local dur=0
+    if (( __rook_start > 0 )); then
+        dur=$(( (now - __rook_start) * 1000 ))
+    fi
+    export ROOK_STATUS=$st ROOK_DURATION=${dur%.*} ROOK_JOBS=$#jobstates ROOK_SHELL=zsh
+    __rook_start=0
+}
+
+add-zsh-hook precmd __rook_precmd
+add-zsh-hook preexec __rook_preexec
+PROMPT='$(__ROOK_BIN prompt)'
+RPROMPT='$(__ROOK_BIN prompt --right)'
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn fish_init(bin: str) -> str {
+    let script = r##"# rook shell integration (fish)
+set -g __rook_start_ms 0
+
+function __rook_preexec --on-event fish_preexec
+    set -g __rook_start_ms (command date +%s%3N 2>/dev/null; or echo 0)
+end
+
+function fish_prompt
+    set -l st $status
+    set -l dur 0
+    if test $__rook_start_ms -gt 0 2>/dev/null
+        set -l now_ms (command date +%s%3N 2>/dev/null; or echo 0)
+        set dur (math $now_ms - $__rook_start_ms)
+        if test $dur -lt 0
+            set dur 0
+        end
+    end
+    set -g __rook_start_ms 0
+    ROOK_STATUS=$st ROOK_DURATION=$dur ROOK_JOBS=(count (jobs -p 2>/dev/null)) ROOK_SHELL=fish __ROOK_BIN prompt
+end
+
+function fish_right_prompt
+    ROOK_SHELL=fish __ROOK_BIN prompt --right
+end
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn powershell_init(bin: str) -> str {
+    let script = r##"# rook shell integration (PowerShell)
+function global:prompt {
+    $lastExit = $LASTEXITCODE
+    $env:ROOK_STATUS = "$lastExit"
+    $env:ROOK_SHELL = "powershell"
+    if (Get-Command __ROOK_BIN -ErrorAction SilentlyContinue) {
+        $out = & __ROOK_BIN prompt
+        if ($out) { return ($out -join "`n") }
+    }
+    "PS $($executionContext.SessionState.Path.CurrentLocation)$('>' * ($nestedPromptLevel + 1)) "
+}
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn elvish_init(bin: str) -> str {
+    let script = r##"# rook shell integration (Elvish)
+set edit:prompt = { __ROOK_BIN prompt }
+set edit:rprompt = { __ROOK_BIN prompt --right }
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn tcsh_init(bin: str) -> str {
+    let script = r##"# rook shell integration (tcsh)
+set prompt = "`__ROOK_BIN prompt`"
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn xonsh_init(bin: str) -> str {
+    let script = r##"# rook shell integration (xonsh)
+$PROMPT = "$(__ROOK_BIN prompt)"
+$RIGHT_PROMPT = "$(__ROOK_BIN prompt --right)"
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn nushell_init(bin: str) -> str {
+    let script = r##"# rook shell integration (Nushell)
+$env.PROMPT_COMMAND = { || ^__ROOK_BIN prompt }
+$env.PROMPT_COMMAND_RIGHT = { || ^__ROOK_BIN prompt --right }
+$env.PROMPT_INDICATOR = ""
+$env.PROMPT_INDICATOR_VI_INSERT = ""
+$env.PROMPT_INDICATOR_VI_NORMAL = ""
+$env.PROMPT_MULTILINE_INDICATOR = (^__ROOK_BIN prompt --continuation)
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn ion_init(bin: str) -> str {
+    let script = r##"# rook shell integration (Ion)
+fn PROMPT { __ROOK_BIN prompt }
+fn RIGHT_PROMPT { __ROOK_BIN prompt --right }
+"##
+    script.replace("__ROOK_BIN", bin)
+}
+
+priv fn cmd_init(bin: str) -> str {
+    let script = r##"@echo off
+rem rook shell integration (cmd)
+rem Run: rook prompt
+"##
+    let _ = bin
+    script
+}

@@ -1,0 +1,122 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+priv fn tcfg(text: str) -> Config {
+    parse_config(text, "<test>") ?? fallback_config()
+}
+
+priv fn env1(k: str, v: str) -> std.sys.EnvMap {
+    let m = std.sys.EnvMap.empty()
+    let r: Option<std.sys.EnvMap> = (try m.set(k, v)).ok()
+    r ?? std.sys.EnvMap.empty()
+}
+
+test "negative-only env rules: conda shows unless PIXI env is set" {
+    let cfg = parse_config("", "<test>")?
+    let ctx = Context.default()
+    ctx.env = env1("CONDA_DEFAULT_ENV", "myenv")
+    assert module_active("conda", ctx, cfg, Detection.empty())
+    assert module_segment("conda", ctx, cfg, Detection.empty(), false) == "via 🅒 myenv "
+    ctx.env = env1("CONDA_DEFAULT_ENV", "myenv").set("PIXI_ENVIRONMENT_NAME", "default") ?? std.sys.EnvMap.empty()
+    assert !module_active("conda", ctx, cfg, Detection.empty())
+}
+
+test "conda ignores base and truncates path environments" {
+    let cfg = tcfg("[conda]\ntruncation_length = 1\n")
+    let ctx = Context.default()
+    ctx.env = env1("CONDA_DEFAULT_ENV", "base")
+    assert !module_active("conda", ctx, cfg, Detection.empty())
+    ctx.env = env1("CONDA_DEFAULT_ENV", "/opt/conda/envs/myenv")
+    assert module_segment("conda", ctx, cfg, Detection.empty(), false) == "via 🅒 myenv "
+    assert truncate_env_path("/opt/conda/envs/myenv", 2u64) == "envs/myenv"
+    assert truncate_env_path("myenv", 1u64) == "myenv"
+}
+
+test "legacy jobs threshold overrides both symbol and number thresholds" {
+    let cfg = tcfg("[jobs]\nthreshold = 0\n")
+    let ctx = Context.default()
+    assert module_active("jobs", ctx, cfg, Detection.empty())
+    assert module_segment("jobs", ctx, cfg, Detection.empty(), false) == "✦0 "
+    let cfg2 = tcfg("[jobs]\nsymbol_threshold = 3\nnumber_threshold = 4\nthreshold = 1\n")
+    ctx.jobs = 2
+    assert !module_active("jobs", ctx, cfg2, Detection.empty())
+    ctx.jobs = 4
+    assert module_segment("jobs", ctx, cfg2, Detection.empty(), false) == "✦4 "
+}
+
+test "detected tool modules stay visible without a probed version" {
+    let cfg = tcfg("")
+    let ctx = Context.default()
+    let det = Detection { files: ["Cargo.toml"], ..Detection.empty() }
+    assert module_active("rust", ctx, cfg, det)
+    assert module_segment("rust", ctx, cfg, det, false) == "via 🦀 "
+}
+
+test "wrap_escapes adds shell-specific non-printing markers" {
+    let raw = "\x1b[1mhi\x1b[0m"
+    let exp = ""
+    exp.push(r#"\["#)
+    exp.push("\x1b[1m")
+    exp.push(r#"\]"#)
+    exp.push("hi")
+    exp.push(r#"\["#)
+    exp.push("\x1b[0m")
+    exp.push(r#"\]"#)
+    assert wrap_escapes(raw.clone(), "bash") == exp
+    assert wrap_escapes(raw.clone(), "fish") == raw
+    assert wrap_escapes(raw.clone(), "zsh").contains("%{")
+}
+
+test "memory parser follows sysinfo formula" {
+    let text = "MemTotal: 8000000 kB\nMemFree: 1000000 kB\nMemAvailable: 4000000 kB\nBuffers: 500000 kB\nCached: 2000000 kB\nSReclaimable: 500000 kB\nSwapTotal: 2000000 kB\nSwapFree: 1500000 kB\n"
+    let (total, used, stotal, sfree) = parse_meminfo(text)
+    assert total == 8000000u64
+    assert used == 4000000u64
+    assert stotal == 2000000u64
+    assert sfree == 1500000u64
+    assert gib(8000000u64) == 8u64
+}
+
+test "direnv status json parser maps allowed codes" {
+    let ok_json = "{\"state\":{\"foundRC\":{\"allowed\":0,\"path\":\"/p/.envrc\"},\"loadedRC\":{\"allowed\":0,\"path\":\"/p/.envrc\"}}}"
+    let (code, loaded, path) = parse_direnv_json(ok_json)
+    assert code == 0u64 && loaded && path == "/p/.envrc"
+    let denied_json = "{\"state\":{\"foundRC\":{\"allowed\":2,\"path\":\"/p/.envrc\"},\"loadedRC\":null}}"
+    let (code2, loaded2, _) = parse_direnv_json(denied_json)
+    assert code2 == 2u64 && !loaded2
+}
+
+test "azure profile parser picks the default subscription" {
+    let text = "{\"subscriptions\":[{\"name\":\"Other\",\"isDefault\":false},{\"name\":\"Prod Sub\",\"user\":{\"name\":\"a@b.c\"},\"isDefault\":true}]}"
+    assert parse_azure_subscription(text) == "Prod Sub"
+    assert parse_azure_subscription("{\"subscriptions\":[]}") == ""
+}
+
+test "scaleway nested profile config parser" {
+    let text = "active_profile: staging\nprofiles:\n  staging:\n    access_key: KEY\n    secret_key: SECRET\n    default_zone: fr-par-1\n  other:\n    default_zone: nl-ams-1\n"
+    assert parse_scw_value(text, "staging", "default_zone") == "fr-par-1"
+    assert parse_scw_value(text, "other", "default_zone") == "nl-ams-1"
+    assert parse_scw_value(text, "staging", "access_key") == "KEY"
+}
+
+test "gcloud region comes from compute section" {
+    let text = "[core]\naccount = a@b.com\nproject = proj\nregion = wrong\n[compute]\nregion = us-central1\n"
+    assert find_ini_in_section(text, "core", "project") == "proj"
+    assert find_ini_in_section(text, "compute", "region") == "us-central1"
+    assert find_ini_in_section(text, "compute", "project") == ""
+}
+
+test "string profile entries render and float trimming is correct" {
+    let cfg = tcfg(r##"[profiles]
+work = 'W:$directory$character'
+add_newline = false
+"##)
+    assert cfg.profiles.get_cloned("work") == Option.Some(r#"W:$directory$character"#)
+    let ctx = Context.default()
+    let out = render_prompt(ctx, cfg, Detection.empty(), Target.Profile { name: "work" }, false)
+    assert out.contains("W:")
+    assert format_float_trim(40.0, 0u64) == "40"
+    assert format_float_trim(1.234, 2u64) == "1.23"
+    assert format_float_trim(1.2, 2u64) == "1.2"
+}

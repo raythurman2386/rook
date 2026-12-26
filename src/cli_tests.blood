@@ -1,0 +1,101 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "parse_cli handles prompt property flags and short forms" {
+    let args: Vec<str> = ["prompt", "--right", "--status", "7", "--cmd-duration=3500", "--path=/tmp/work", "--keymap", "vicmd", "-w", "100"]
+    let cmd = parse_cli(args)
+    match cmd {
+        CliCommand.Prompt { right, status, duration_ms, path, keymap, terminal_width, .. } => {
+            assert right
+            assert status == Option.Some(7)
+            assert duration_ms == Option.Some(3500)
+            assert path == Option.Some("/tmp/work")
+            assert keymap == "vicmd"
+            assert terminal_width == Option.Some(100)
+        }
+        _ => assert false,
+    }
+    let short = parse_cli(["-s", "2", "-d", "25", "-j", "3", "-p", "/tmp", "-k", "viins"])
+    match short {
+        CliCommand.Prompt { status, duration_ms, jobs, path, keymap, .. } => {
+            assert status == Option.Some(2)
+            assert duration_ms == Option.Some(25)
+            assert jobs == Option.Some(3)
+            assert path == Option.Some("/tmp")
+            assert keymap == "viins"
+        }
+        _ => assert false,
+    }
+}
+
+test "parse_cli handles Starship subcommands" {
+    assert parse_cli(["--version"]) is CliCommand.Version
+    assert parse_cli(["bug-report"]) is CliCommand.BugReport
+    match parse_cli(["init", "bash"]) {
+        CliCommand.Init { shell, .. } => assert shell == "bash",
+        _ => assert false,
+    }
+    match parse_cli(["module", "git_branch", "--path", "/tmp/repo"]) {
+        CliCommand.Module { name, path, .. } => {
+            assert name == "git_branch"
+            assert path == Option.Some("/tmp/repo")
+        }
+        _ => assert false,
+    }
+    match parse_cli(["preset", "plain-text-symbols", "-o", "/tmp/p.toml", "--force"]) {
+        CliCommand.Preset { name, output, force, .. } => {
+            assert name == "plain-text-symbols"
+            assert output == "/tmp/p.toml"
+            assert force
+        }
+        _ => assert false,
+    }
+    match parse_cli(["statusline", "claude-code", "--profile", "claude-code"]) {
+        CliCommand.Statusline { provider, props } => {
+            assert provider == "claude-code"
+            assert props.len() == 2
+        }
+        _ => assert false,
+    }
+    match parse_cli(["print-config", "--default", "directory"]) {
+        CliCommand.PrintConfig { default_only, keys } => {
+            assert default_only
+            assert keys.contains("directory")
+        }
+        _ => assert false,
+    }
+}
+
+test "all presets exist and parse as valid TOML over defaults" {
+    let names = preset_names()
+    assert names.len() == 12
+    for name in names {
+        let text = preset_text(name) ?? ""
+        assert !text.is_empty()
+        let cfg = parse_config(text, name.clone())?
+        assert !cfg.format.is_empty()
+    }
+    assert preset_text("does-not-exist") is Option.None
+}
+
+test "init scripts emit hooks for every supported shell" {
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish", "tcsh", "xonsh", "nushell", "ion", "cmd"] {
+        let script = init_script(shell, "rook")
+        assert script is Option.Some(_)
+    }
+    let bash = init_script("bash", "rook") ?? ""
+    assert bash.contains("PROMPT_COMMAND") && bash.contains("PS1=")
+    let zsh = init_script("zsh", "rook") ?? ""
+    assert zsh.contains("add-zsh-hook") && zsh.contains("PROMPT=")
+    let fish = init_script("fish", "rook") ?? ""
+    assert fish.contains("function fish_prompt")
+    assert init_script("unknown-shell", "rook") is Option.None
+}
+
+test "completions cover common shells" {
+    for shell in ["bash", "zsh", "fish", "powershell", "elvish", "nushell"] {
+        assert completions_script(shell, "rook") is Option.Some(_)
+    }
+    assert completions_script("unknown-shell", "rook") is Option.None
+}

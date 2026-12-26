@@ -1,0 +1,70 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "format substitutes variables and braces" {
+    let vars = Map.new<str, str>()
+    vars.insert("branch", "main")
+    vars.insert("version", "1.2.3")
+    let pal = Map.new<str, str>()
+    let (out, had) = render_format(r#"on \$branch $branch ${version}"#, vars, pal, false)
+    assert out == r#"on $branch main 1.2.3"#
+    assert had
+}
+
+test "format renders styled groups without color when disabled" {
+    let vars = Map.new<str, str>()
+    vars.insert("path", "src")
+    let pal = Map.new<str, str>()
+    pal.insert("forest", "#78b89b")
+    let plain = render_format(r#"[$path](bold forest)"#, vars, pal, false)
+    assert plain.0 == "src"
+    assert plain.1
+    let ansi = render_format(r#"[$path](bold forest)"#, vars, pal, true)
+    assert ansi.0 == "\x1b[1;38;2;120;184;155msrc\x1b[0m"
+}
+
+test "format hides conditional groups when variables are empty" {
+    let vars = Map.new<str, str>()
+    vars.insert("region", "")
+    vars.insert("profile", "prod")
+    let pal = Map.new<str, str>()
+    assert render_format(r#"(@$region)"#, vars, pal, false).0 == ""
+    assert render_format(r#"(@$profile)"#, vars, pal, false).0 == "@prod"
+    assert render_format("(literal only)", vars, pal, false).0 == ""
+}
+
+test "format handles nested groups and escapes" {
+    let vars = Map.new<str, str>()
+    vars.insert("a", "X")
+    let pal = Map.new<str, str>()
+    let (out, _) = render_format(r#"([$a](bold)) \[ok\]"#, vars, pal, false)
+    assert out == "X [ok]"
+}
+
+test "format supports combined variable shortcut" {
+    let vars = Map.new<str, str>()
+    vars.insert("a", "up ")
+    vars.insert("b", "down")
+    let pal = Map.new<str, str>()
+    assert render_format(r#"($combined)"#, vars, pal, false).0 == "up down"
+    vars.insert("a", "")
+    vars.insert("b", "")
+    assert render_format(r#"($combined)"#, vars, pal, false).0 == ""
+}
+
+test "format resolves $style from variables inside style spec" {
+    let vars = Map.new<str, str>()
+    vars.insert("branch", "main")
+    vars.insert("style", "bold #b59ed6")
+    let pal = Map.new<str, str>()
+    let plain = render_format(r#"[$branch]($style) "#, vars, pal, false)
+    assert plain.0 == "main "
+    let colored = render_format(r#"[$branch]($style) "#, vars, pal, true)
+    assert colored.0 == "\x1b[1;38;2;181;158;214mmain\x1b[0m "
+}
+
+test "expand_all_token replaces only the $all token" {
+    assert expand_all_token(r#"$all $character"#, r#"$directory"#) == r#"$directory $character"#
+    assert expand_all_token(r#"$all_status"#, r#"$directory"#) == r#"$all_status"#
+}

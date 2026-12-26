@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Top-level prompt assembly from `Context`, `Config` and `Detection` (pure).
+namespace rook
+
+pub fn render_prompt(ctx: Context, cfg: Config, det: Detection, target: Target, color: bool) -> str {
+    let raw = render_prompt_raw(ctx, cfg, det, target, color)
+    wrap_escapes(raw, ctx.shell)
+}
+
+pub fn render_prompt_raw(ctx: Context, cfg: Config, det: Detection, target: Target, color: bool) -> str {
+    let palette = Config.palette_colors(cfg)
+    let vars = build_vars(ctx, cfg, det, color)
+    match target {
+        Target.Main => {
+            let base = if cfg.format.is_empty() { r#"$all"# } else { cfg.format.clone() }
+            let fmt = expand_all_token(base, all_format(cfg, ctx, det))
+            let body = render_with_fill(fmt, vars, palette, color, ctx, cfg)
+            if cfg.add_newline { return "\n$body" }
+            body
+        }
+        Target.Right => {
+            if cfg.right_format.is_empty() { return "" }
+            let fmt = expand_all_token(cfg.right_format.clone(), all_format(cfg, ctx, det))
+            render_with_fill(fmt, vars, palette, color, ctx, cfg)
+        }
+        Target.Continuation { name: _ } => {
+            let fmt = if cfg.continuation_prompt.is_empty() { "[∙](bright-black) " } else { cfg.continuation_prompt.clone() }
+            render_format(fmt, vars, palette, color).0
+        }
+        Target.Profile { name } => {
+            let key = "${name}.format"
+            let direct = cfg.profiles.get_cloned(name.clone())
+            let named = cfg.profiles.get_cloned(key)
+            let builtin = if name == "claude-code" { r#"$claude_model$git_branch$claude_context$claude_cost"# } else { "" }
+            let fmt = if direct is .Some(v) { v } else if named is .Some(v) { v } else if !builtin.is_empty() { builtin } else { cfg.format.clone() }
+            if fmt.is_empty() { return "" }
+            let expanded = expand_all_token(fmt, all_format(cfg, ctx, det))
+            let body = render_with_fill(expanded, vars, palette, color, ctx, cfg)
+            if cfg.add_newline { return "\n$body" }
+            body
+        }
+    }
+}
+
+pub fn build_vars(ctx: Context, cfg: Config, det: Detection, color: bool) -> Map<str, str> {
+    let vars = Map.new<str, str>()
+    for name in all_modules() {
+        vars.insert(name.clone(), module_segment(name, ctx, cfg, det, color))
+    }
+    vars
+}
+
+/// Expansion for `$all`: active modules from the default Starship order.
+pub fn all_format(cfg: Config, ctx: Context, det: Detection) -> str {
+    let out = ""
+    for name in ALL_ORDER {
+        if module_active(name, ctx, cfg, det) {
+            out.push("$")
+            out.push(name)
+        }
+    }
+    out
+}
+
+/// Replace the `$all` token (not `$all_status` etc.) with `replacement`.
+pub fn expand_all_token(move fmt: str, replacement: str) -> str {
+    if !fmt.contains(r#"$all"#) { return fmt }
+    let out = std.bytes.Bytes.with_capacity(fmt.len() + replacement.len())
+    let i = 0u64
+    while i < fmt.len() {
+        let b = fmt.byte(i)
+        if b == 92u8 && i + 1u64 < fmt.len() {
+            out.push_byte(b)
+            out.push_byte(fmt.byte(i + 1u64))
+            i += 2u64
+            continue
+        }
+        if b == 36u8 && i + 4u64 <= fmt.len() && fmt.byte(i + 1u64) == 97u8 && fmt.byte(i + 2u64) == 108u8 && fmt.byte(i + 3u64) == 108u8 {
+            let after = if i + 4u64 < fmt.len() { fmt.byte(i + 4u64) } else { 0u8 }
+            let is_var_char = (after >= 97u8 && after <= 122u8) || (after >= 65u8 && after <= 90u8) || (after >= 48u8 && after <= 57u8) || after == 95u8
+            if !is_var_char {
+                out.push_str(replacement)
+                i += 4u64
+                continue
+            }
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    out.to_str() ?? ""
+}
+
+/// Render a format string, expanding `$fill` to the remaining terminal width.
+pub fn render_with_fill(fmt: str, vars: Map<str, str>, palette: Map<str, str>, color: bool, ctx: Context, cfg: Config) -> str {
+    let idx = fmt.find(r#"$fill"#) ?? return render_format(fmt, vars, palette, color).0
+    // Ensure the token is exactly `$fill` (not `$fill_something`).
+    let after_idx = idx + 5u64
+    if after_idx < fmt.len() {
+        let after = fmt.byte(after_idx)
+        if (after >= 97u8 && after <= 122u8) || (after >= 65u8 && after <= 90u8) || (after >= 48u8 && after <= 57u8) || after == 95u8 {
+            return render_format(fmt, vars, palette, color).0
+        }
+    }
+    let prefix_fmt = fmt[0u64..idx].clone()
+    let suffix_fmt = fmt[after_idx..fmt.len()].clone()
+    let prefix = render_format(prefix_fmt, vars, palette, color).0
+    let suffix = render_format(suffix_fmt, vars, palette, color).0
+    let width = if ctx.terminal_width == 0u64 { 80u64 } else { ctx.terminal_width }
+    let used = visible_width(prefix) + visible_width(suffix)
+    let count = if width > used { width - used } else { 0u64 }
+    let fill_seg = ""
+    if !module_disabled(cfg, "fill") && count > 0u64 {
+        let m = Config.module(cfg, "fill")
+        let symbol = m.str("symbol", ".")
+        let style = parse_style(m.str("style", "bold black"), palette)
+        fill_seg = apply_style(style, repeat_str(symbol, count), color)
+    }
+    let out = prefix
+    out.push(fill_seg)
+    out.push(suffix)
+    out
+}

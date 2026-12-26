@@ -1,0 +1,396 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Starship-compatible language and tool module registry (pure).
+/// Each module detects by files/extensions/folders/env vars, then renders its tool version.
+namespace rook
+
+pub const TOOL_MODULES: [str; 54] = [
+    "blood", "buf", "bun", "c", "cmake", "cobol", "cpp", "crystal", "daml", "dart",
+    "deno", "dotnet", "elixir", "elm", "erlang", "fennel", "fortran", "gleam", "golang",
+    "gradle", "haskell", "haxe", "helm", "java", "julia", "kotlin", "lua", "maven", "mojo",
+    "nim", "nodejs", "ocaml", "odin", "opa", "perl", "php", "pixi", "purescript", "python",
+    "quarto", "raku", "red", "rlang", "ruby", "rust", "scala", "solidity", "swift",
+    "terraform", "typst", "vlang", "vagrant", "xmake", "zig",
+]
+
+pub fn tool_main_names() -> Vec<str> {
+    let out: Vec<str> = []
+    for n in TOOL_MODULES { out.push(n.clone()) }
+    out
+}
+
+pub fn is_tool_module(name: str) -> bool {
+    for n in TOOL_MODULES {
+        if n == name { return true }
+    }
+    false
+}
+
+/// Candidate commands (argv) used to probe the tool version, in order.
+pub fn tool_command(name: str) -> Vec<Vec<str>> {
+    match name {
+        "blood" => [["blood", "--version"]],
+        "buf" => [["buf", "--version"]],
+        "bun" => [["bun", "--version"]],
+        "c" => [["cc", "--version"], ["gcc", "--version"], ["clang", "--version"]],
+        "cmake" => [["cmake", "--version"]],
+        "cobol" => [["cobc", "-V"]],
+        "cpp" => [["c++", "--version"], ["g++", "--version"], ["clang++", "--version"]],
+        "crystal" => [["crystal", "--version"]],
+        "daml" => [["daml", "version"]],
+        "dart" => [["dart", "--version"]],
+        "deno" => [["deno", "--version"]],
+        "dotnet" => [["dotnet", "--version"]],
+        "elixir" => [["elixir", "--version"]],
+        "elm" => [["elm", "--version"]],
+        "erlang" => [["erl", "-noshell", "-eval", r#"io:fwrite("~s\n", [erlang:system_info(otp_release)]), halt()."#]],
+        "fennel" => [["fennel", "--version"]],
+        "fortran" => [["gfortran", "--version"], ["flang", "--version"], ["flang-new", "--version"]],
+        "gleam" => [["gleam", "--version"]],
+        "golang" => [["go", "version"]],
+        "gradle" => [["gradle", "--version"]],
+        "haskell" => [["ghc", "--numeric-version"]],
+        "haxe" => [["haxe", "--version"]],
+        "helm" => [["helm", "version", "--short"]],
+        "java" => [["java", "-version"]],
+        "julia" => [["julia", "--version"]],
+        "kotlin" => [["kotlin", "-version"]],
+        "lua" => [["lua", "-v"]],
+        "maven" => [["mvn", "--version"]],
+        "mojo" => [["mojo", "--version"]],
+        "nim" => [["nim", "--version"]],
+        "nodejs" => [["node", "--version"]],
+        "ocaml" => [["ocaml", "-version"]],
+        "odin" => [["odin", "version"]],
+        "opa" => [["opa", "version"]],
+        "perl" => [["perl", "-v"]],
+        "php" => [["php", "-v"]],
+        "pixi" => [["pixi", "--version"]],
+        "purescript" => [["purs", "--version"]],
+        "python" => [["python", "--version"], ["python3", "--version"], ["python2", "--version"]],
+        "quarto" => [["quarto", "--version"]],
+        "raku" => [["raku", "--version"]],
+        "red" => [["red", "--version"]],
+        "rlang" => [["R", "--version"]],
+        "ruby" => [["ruby", "--version"]],
+        "rust" => [["rustc", "--version"]],
+        "scala" => [["scala", "-version"]],
+        "solidity" => [["solc", "--version"]],
+        "swift" => [["swift", "--version"]],
+        "terraform" => [],
+        "typst" => [["typst", "--version"]],
+        "vlang" => [["v", "version"]],
+        "vagrant" => [["vagrant", "--version"]],
+        "xmake" => [["xmake", "--version"]],
+        "zig" => [["zig", "version"]],
+        _ => [],
+    }
+}
+
+pub fn tool_files(name: str) -> Vec<str> {
+    match name {
+        "blood" => ["package.blood", "workspace.blood"],
+        "buf" => ["buf.yaml", "buf.gen.yaml", "buf.work.yaml"],
+        "bun" => ["bun.lock", "bun.lockb", "bunfig.toml"],
+        "cmake" => ["CMakeLists.txt", "CMakeCache.txt"],
+        "crystal" => ["shard.yml"],
+        "daml" => ["daml.yaml"],
+        "dart" => ["pubspec.yaml", "pubspec.yml", "pubspec.lock"],
+        "deno" => ["deno.json", "deno.jsonc", "deno.lock", "mod.ts", "deps.ts", "mod.js", "deps.js"],
+        "dotnet" => ["global.json", "project.json", "Directory.Build.props", "Directory.Build.targets", "Packages.props"],
+        "elixir" => ["mix.exs"],
+        "elm" => ["elm.json", "elm-package.json", ".elm-version"],
+        "erlang" => ["rebar.config", "erlang.mk"],
+        "fortran" => ["fpm.toml"],
+        "gleam" => ["gleam.toml"],
+        "golang" => ["go.mod", "go.sum", "go.work", "glide.yaml", "Gopkg.yml", "Gopkg.lock", ".go-version"],
+        "haskell" => ["stack.yaml", "cabal.project"],
+        "haxe" => ["haxelib.json", "hxformat.json", ".haxerc"],
+        "helm" => ["helmfile.yaml", "Chart.yaml"],
+        "java" => ["pom.xml", "build.gradle.kts", "build.sbt", ".java-version", "deps.edn", "project.clj", "build.boot", ".sdkmanrc"],
+        "julia" => ["Project.toml", "Manifest.toml"],
+        "lua" => [".lua-version"],
+        "maven" => ["pom.xml"],
+        "nim" => ["nim.cfg"],
+        "nodejs" => ["package.json", ".node-version", ".nvmrc", "!bunfig.toml", "!bun.lock", "!bun.lockb", "!deno.json", "!deno.jsonc", "!deno.lock"],
+        "ocaml" => ["dune", "dune-project", "jbuild", "jbuild-ignore", ".merlin"],
+        "perl" => ["Makefile.PL", "Build.PL", "cpanfile", "cpanfile.snapshot", "META.json", "META.yml", ".perl-version"],
+        "php" => ["composer.json", ".php-version"],
+        "pixi" => ["pixi.toml", "pixi.lock"],
+        "purescript" => ["spago.dhall", "spago.yaml", "spago.lock"],
+        "python" => ["requirements.txt", ".python-version", "pyproject.toml", "Pipfile", "tox.ini", "setup.py", "__init__.py"],
+        "quarto" => ["_quarto.yml"],
+        "raku" => ["META6.json"],
+        "rlang" => ["DESCRIPTION"],
+        "ruby" => ["Gemfile", ".ruby-version"],
+        "rust" => ["Cargo.toml"],
+        "scala" => [".scalaenv", ".sbtenv", "build.sbt"],
+        "swift" => ["Package.swift"],
+        "typst" => ["template.typ"],
+        "vlang" => ["v.mod", "vpkg.json", ".vpkg-lock.json"],
+        "vagrant" => ["Vagrantfile"],
+        "xmake" => ["xmake.lua"],
+        _ => [],
+    }
+}
+
+pub fn tool_extensions(name: str) -> Vec<str> {
+    match name {
+        "blood" => ["blood"],
+        "c" => ["c", "h"],
+        "cobol" => ["cbl", "cob", "CBL", "COB"],
+        "cpp" => ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "tcc"],
+        "crystal" => ["cr"],
+        "dart" => ["dart"],
+        "dotnet" => ["csproj", "fsproj", "xproj"],
+        "elm" => ["elm"],
+        "fennel" => ["fnl"],
+        "fortran" => ["f", "F", "for", "FOR", "ftn", "FTN", "f77", "F77", "f90", "F90", "f95", "F95", "f03", "F03", "f08", "F08", "f18", "F18"],
+        "gleam" => ["gleam"],
+        "golang" => ["go"],
+        "gradle" => ["gradle", "gradle.kts"],
+        "haskell" => ["hs", "cabal", "hs-boot"],
+        "haxe" => ["hx", "hxml"],
+        "java" => ["java", "class", "jar", "gradle", "clj", "cljc"],
+        "julia" => ["jl"],
+        "kotlin" => ["kt", "kts"],
+        "lua" => ["lua"],
+        "mojo" => ["mojo", "🔥"],
+        "nim" => ["nim", "nims", "nimble"],
+        "nodejs" => ["js", "mjs", "cjs", "ts", "mts", "cts"],
+        "ocaml" => ["opam", "ml", "mli", "re", "rei"],
+        "odin" => ["odin"],
+        "opa" => ["rego"],
+        "perl" => ["pl", "pm", "pod"],
+        "php" => ["php"],
+        "purescript" => ["purs"],
+        "python" => ["py", "ipynb"],
+        "quarto" => ["qmd"],
+        "raku" => ["p6", "pm6", "pod6", "raku", "rakumod"],
+        "red" => ["red", "reds"],
+        "rlang" => ["R", "Rd", "Rmd", "Rproj", "Rsx"],
+        "ruby" => ["rb"],
+        "rust" => ["rs"],
+        "scala" => ["sbt", "scala"],
+        "solidity" => ["sol"],
+        "swift" => ["swift"],
+        "terraform" => ["tf", "tofu", "tfplan", "tfstate"],
+        "typst" => ["typ"],
+        "vlang" => ["v"],
+        "zig" => ["zig"],
+        _ => [],
+    }
+}
+
+pub fn tool_folders(name: str) -> Vec<str> {
+    match name {
+        "dart" => [".dart_tool"],
+        "elm" => ["elm-stuff"],
+        "golang" => ["Godeps"],
+        "gradle" => ["gradle"],
+        "haxe" => [".haxelib", "haxe_libraries"],
+        "java" => [],
+        "lua" => ["lua"],
+        "maven" => [".mvn"],
+        "nodejs" => ["node_modules"],
+        "ocaml" => ["_opam", "esy.lock"],
+        "rlang" => [".Rproj.user"],
+        "scala" => [".metals"],
+        "terraform" => [".terraform"],
+        _ => [],
+    }
+}
+
+pub fn tool_env_vars(name: str) -> Vec<str> {
+    match name {
+        "python" => ["VIRTUAL_ENV"],
+        "ruby" => ["RUBY_VERSION", "RBENV_VERSION"],
+        _ => [],
+    }
+}
+
+pub fn tool_symbol(name: str) -> str {
+    match name {
+        "blood" => "🩸 ",
+        "buf" => "🐃 ",
+        "bun" => "🥟 ",
+        "c" => "C ",
+        "cmake" => "△ ",
+        "cobol" => "⚙️ ",
+        "cpp" => "C++ ",
+        "crystal" => "🔮 ",
+        "daml" => "Λ ",
+        "dart" => "🎯 ",
+        "deno" => "🦕 ",
+        "dotnet" => ".NET ",
+        "elixir" => "💧 ",
+        "elm" => "🌳 ",
+        "erlang" => " ",
+        "fennel" => "🧅 ",
+        "fortran" => "🅵  ",
+        "gleam" => "⭐ ",
+        "golang" => "🐹 ",
+        "gradle" => "🅶 ",
+        "haskell" => "λ ",
+        "haxe" => "⌘ ",
+        "helm" => "⎈ ",
+        "java" => "☕ ",
+        "julia" => "ஃ ",
+        "kotlin" => "🅺 ",
+        "lua" => "🌙 ",
+        "maven" => "🅼 ",
+        "mojo" => "🔥 ",
+        "nim" => "👑 ",
+        "nodejs" => " ",
+        "ocaml" => "🐫 ",
+        "odin" => "Ø ",
+        "opa" => "🪖 ",
+        "perl" => "🐪 ",
+        "php" => "🐘 ",
+        "pixi" => "🧚 ",
+        "purescript" => "<=> ",
+        "python" => "🐍 ",
+        "quarto" => "⨁ ",
+        "raku" => "🦋 ",
+        "red" => "🔺 ",
+        "rlang" => "📐 ",
+        "ruby" => "💎 ",
+        "rust" => "🦀 ",
+        "scala" => "🆂 ",
+        "solidity" => "S ",
+        "swift" => "🐦 ",
+        "terraform" => "💠 ",
+        "typst" => "t ",
+        "vlang" => "V ",
+        "vagrant" => "⍱ ",
+        "xmake" => "△ ",
+        "zig" => "↯ ",
+        _ => "",
+    }
+}
+
+pub fn tool_style(name: str) -> str {
+    match name {
+        "blood" => "bold red",
+        "buf" => "bold blue",
+        "bun" => "bold red",
+        "c" => "149 bold",
+        "cmake" => "bold blue",
+        "cobol" => "bold blue",
+        "cpp" => "149 bold",
+        "crystal" => "bold red",
+        "daml" => "bold cyan",
+        "dart" => "bold blue",
+        "deno" => "green bold",
+        "dotnet" => "blue bold",
+        "elixir" => "bold purple",
+        "elm" => "cyan bold",
+        "erlang" => "bold red",
+        "fennel" => "bold green",
+        "fortran" => "bold purple",
+        "gleam" => "bold #FFAFF3",
+        "golang" => "bold cyan",
+        "gradle" => "bold bright-cyan",
+        "haskell" => "bold purple",
+        "haxe" => "bold fg:202",
+        "helm" => "bold white",
+        "java" => "red dimmed",
+        "julia" => "bold purple",
+        "kotlin" => "bold blue",
+        "lua" => "bold blue",
+        "maven" => "bold bright-cyan",
+        "mojo" => "bold 208",
+        "nim" => "yellow bold",
+        "nodejs" => "bold green",
+        "ocaml" => "bold yellow",
+        "odin" => "bold bright-blue",
+        "opa" => "bold blue",
+        "perl" => "149 bold",
+        "php" => "147 bold",
+        "pixi" => "yellow bold",
+        "purescript" => "bold white",
+        "python" => "yellow bold",
+        "quarto" => "bold #75AADB",
+        "raku" => "149 bold",
+        "red" => "red bold",
+        "rlang" => "blue bold",
+        "ruby" => "bold red",
+        "rust" => "bold red",
+        "scala" => "red bold",
+        "solidity" => "bold blue",
+        "swift" => "bold 202",
+        "terraform" => "bold 105",
+        "typst" => "bold #0093A7",
+        "vlang" => "blue bold",
+        "vagrant" => "cyan bold",
+        "xmake" => "bold green",
+        "zig" => "bold yellow",
+        _ => "",
+    }
+}
+
+pub fn tool_format(name: str) -> str {
+    match name {
+        "buf" | "mojo" => r#"with [$symbol($version )]($style)"#,
+        "c" | "cpp" | "fortran" => r#"via [$symbol($version(-$name) )]($style)"#,
+        "dotnet" => r#"via [$symbol($version )(🎯 $tfm )]($style)"#,
+        "ocaml" => r#"via [$symbol($version )(\($switch_indicator$switch_name\) )]($style)"#,
+        "pixi" => r#"via [$symbol($version )(\($environment\) )]($style)"#,
+        "python" => r#"via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)"#,
+        "raku" => r#"via [$symbol($version-$vm_version )]($style)"#,
+        "solidity" => r#"via [$symbol($version)]($style)"#,
+        "terraform" => r#"via [$symbol$workspace]($style) "#,
+        _ => r#"via [$symbol($version )]($style)"#,
+    }
+}
+
+pub fn tool_version_format(name: str) -> str {
+    match name {
+        "fortran" | "raku" => r#"${raw}"#,
+        "solidity" => r#"v${major}.${minor}.${patch}"#,
+        _ => r#"v${raw}"#,
+    }
+}
+
+pub fn tool_disabled_default(name: str) -> bool {
+    match name {
+        "cpp" | "fennel" => true,
+        _ => false,
+    }
+}
+
+pub fn tool_allow_plain_version(name: str) -> bool {
+    name == "erlang"
+}
+
+/// Default detection for a tool module when the user config does not override detect_* keys.
+pub fn tool_detected(name: str, det: Detection, env: std.sys.EnvMap) -> bool {
+    let files = tool_files(name)
+    let exts = tool_extensions(name)
+    let folders = tool_folders(name)
+    let envs = tool_env_vars(name)
+    let has_positive = !files.is_empty() || !exts.is_empty() || !folders.is_empty()
+    let opts = Map.new<str, toml.Value>()
+    if !files.is_empty() {
+        let items: Vec<toml.Value> = []
+        for f in move files { items.push(toml.Value.Str { v: f }) }
+        opts.insert("detect_files", toml.Value.Array { items })
+    }
+    if !exts.is_empty() {
+        let items: Vec<toml.Value> = []
+        for x in move exts { items.push(toml.Value.Str { v: x }) }
+        opts.insert("detect_extensions", toml.Value.Array { items })
+    }
+    if !folders.is_empty() {
+        let items: Vec<toml.Value> = []
+        for d in move folders { items.push(toml.Value.Str { v: d }) }
+        opts.insert("detect_folders", toml.Value.Array { items })
+    }
+    let m = ModuleConfig { options: opts }
+    let file_hit = if has_positive { matches_detect(m, det.files, det.folders) } else { true }
+    let env_hit = false
+    for v in envs {
+        if env.get(v).is_some() { env_hit = true }
+    }
+    file_hit || env_hit
+}

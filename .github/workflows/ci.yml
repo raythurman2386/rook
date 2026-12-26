@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Clang 18 and lld
+        run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18
+
+      - name: Install Blood 0.0.22
+        run: |
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Lint, test and build (vendored deps, offline)
+        env:
+          BLOOD_CC: clang-18
+          BLOOD_LLVM_BIN: /usr/bin
+          BLOOD_OFFLINE: "1"
+        run: |
+          blood lint src
+          blood test src
+          blood build rook.main --release -o ./target/rook
+          ./target/rook --version

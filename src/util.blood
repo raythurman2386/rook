@@ -1,0 +1,271 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Pure formatting and parsing helpers shared by prompt modules.
+namespace rook
+
+pub fn pad2(n: u64) -> str {
+    if n < 10u64 { return "0$n" }
+    "$n"
+}
+
+/// Starship-style command duration. Sub-second durations are hidden unless `show_milliseconds`.
+pub fn format_duration(ms: u64, show_ms: bool) -> str {
+    if ms < 1000u64 {
+        if show_ms { return "${ms}ms" }
+        return ""
+    }
+    let secs = ms / 1000u64
+    let rem_ms = ms % 1000u64
+    let s = ""
+    if secs >= 3600u64 {
+        let h = secs / 3600u64
+        let m = (secs % 3600u64) / 60u64
+        s.push("${h}h${pad2(m)}m")
+    } else if secs >= 60u64 {
+        let m = secs / 60u64
+        s.push("${m}m${pad2(secs % 60u64)}s")
+    } else {
+        s.push("${secs}s")
+    }
+    if show_ms && rem_ms > 0u64 { s.push("${pad2(rem_ms)}ms") }
+    s
+}
+
+/// UTC wall clock `HH:MM:SS` from a Unix millisecond timestamp.
+pub fn format_clock_utc(now_ms: u64) -> str {
+    let secs = now_ms / 1000u64
+    let sod = secs % 86400u64
+    let h = sod / 3600u64
+    let m = (sod % 3600u64) / 60u64
+    let s = sod % 60u64
+    "${pad2(h)}:${pad2(m)}:${pad2(s)}"
+}
+
+/// 12-hour clock string `h:MM:SS AM/PM` from a Unix millisecond timestamp.
+pub fn format_clock_12h(now_ms: u64) -> str {
+    let secs = now_ms / 1000u64
+    let sod = secs % 86400u64
+    let h24 = sod / 3600u64
+    let m = (sod % 3600u64) / 60u64
+    let s = sod % 60u64
+    let h = h24 % 12u64
+    let h12 = if h == 0u64 { 12u64 } else { h }
+    let ampm = if h24 < 12u64 { "AM" } else { "PM" }
+    "${h12}:${pad2(m)}:${pad2(s)} $ampm"
+}
+
+/// Normalize Starship time formats to directives `std.time.format_civil` understands.
+pub fn normalize_time_format(fmt: str) -> str {
+    if fmt.is_empty() { return "%T" }
+    let s = fmt
+        .replace("%R", "%H:%M")
+        .replace("%D", "%m/%d/%y")
+    s
+}
+
+/// Replace directory components using Starship's `substitutions` table.
+pub fn apply_substitutions(move path: str, subs: Map<str, str>) -> str {
+    if subs.len() == 0u64 { return path }
+    let leading_slash = path.starts_with("/")
+    let parts = path.split("/")
+    let kept: Vec<str> = []
+    for p in parts {
+        if p.is_empty() { continue }
+        let rep = subs.get_cloned(p)
+        if rep is .Some(v) { kept.push(v) } else { kept.push(p.clone()) }
+    }
+    let joined = std.text.join(kept, "/")
+    if leading_slash && !joined.is_empty() { return "/$joined" }
+    joined
+}
+
+/// Starship directory display: repo-root truncation, substitutions, `~` for home, tail truncation.
+pub fn truncate_path(
+    move cwd: str,
+    home: str,
+    repo_root: Option<str>,
+    truncation_length: u64,
+    truncation_symbol: str,
+    move home_symbol: str,
+    truncate_to_repo: bool,
+    subs: Map<str, str>,
+) -> str {
+    let path = cwd
+    let max = if truncation_length == 0u64 { 3u64 } else { truncation_length }
+    let repo_relative = false
+
+    // Inside a repository, drop parents above the repo root so the path starts at
+    // the repository directory name (Starship `truncate_to_repo`).
+    if truncate_to_repo {
+        if repo_root is .Some(root) && !root.is_empty() {
+            if path == root {
+                path = basename_of(root)
+                repo_relative = true
+            } else if path.starts_with("$root/") {
+                let root_parent = std.path.parent(root) ?? "/"
+                let start = if root_parent == "/" { 1u64 } else { root_parent.len() + 1u64 }
+                if start < path.len() {
+                    path = path[start..path.len()].clone()
+                    repo_relative = true
+                }
+            }
+        }
+    }
+    path = apply_substitutions(move path, subs)
+
+    if !repo_relative {
+        if !home.is_empty() && path == home { return home_symbol }
+        if !home.is_empty() && !home.ends_with("/") && path.starts_with("${home}/") {
+            path = "$home_symbol${path[home.len()..path.len()]}"
+        }
+    }
+
+    let raw_parts = path.split("/")
+    let parts: Vec<str> = []
+    for p in move raw_parts {
+        if !p.is_empty() { parts.push(p) }
+    }
+    if parts.len() <= max { return path }
+    let start = parts.len() - max
+    let tail = std.text.join(parts.slice(start, parts.len()), "/")
+    if truncation_symbol.is_empty() {
+        tail
+    } else {
+        "$truncation_symbol$tail"
+    }
+}
+
+/// Truncate a path-like environment name to its last `len` components; plain names stay whole.
+pub fn truncate_env_path(name: str, len: u64) -> str {
+    if !name.contains("/") { return name.clone() }
+    let raw = name.split("/")
+    let parts: Vec<str> = []
+    for p in move raw {
+        if !p.is_empty() { parts.push(p) }
+    }
+    if len == 0u64 || parts.len() <= len { return name.clone() }
+    std.text.join(parts.slice(parts.len() - len, parts.len()), "/")
+}
+
+/// Truncate a string to its last `len` characters, prefixing `symbol` when shortened.
+pub fn truncate_end(s: str, len: u64, symbol: str) -> str {
+    if s.len() <= len || len == 0u64 { return s.clone() }
+    let start = s.len() - len
+    "$symbol${s[start..s.len()]}"
+}
+
+/// Extract a compact version token from one line of tool output.
+pub fn version_token(w: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let started = false
+    for i in 0..w.len() {
+        let b = w.byte(i)
+        let is_digit = b >= 48u8 && b <= 57u8
+        let is_dot = b == 46u8
+        if is_digit {
+            started = true
+            out.push_byte(b)
+        } else if is_dot && started {
+            out.push_byte(b)
+        } else if started {
+            break
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Find the first dotted version token across all lines of tool output.
+pub fn parse_version_output(out: str, allow_plain: bool) -> str {
+    let lines = out.lines()
+    for line in lines {
+        for raw in line.split(" ") {
+            let w = raw.trim()
+            if w.is_empty() { continue }
+            let cleaned = version_token(w)
+            if cleaned.contains(".") && cleaned.len() > 1u64 && cleaned.byte(0u64) != 46u8 {
+                return cleaned
+            }
+        }
+    }
+    if allow_plain {
+        for line in out.lines() {
+            for raw in line.split(" ") {
+                let w = raw.trim()
+                if is_all_digits(w) { return w.clone() }
+            }
+        }
+    }
+    ""
+}
+
+priv fn is_all_digits(w: str) -> bool {
+    if w.is_empty() { return false }
+    for i in 0..w.len() {
+        let b = w.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
+
+/// Expand Starship `version_format` (`v${raw}` by default) with the parsed version.
+pub fn format_version(raw: str, version_format: str) -> str {
+    if raw.is_empty() { return "" }
+    if version_format.is_empty() { return "v$raw" }
+    let parts = raw.split(".")
+    let major = parts.get(0u64) ?? ""
+    let minor = parts.get(1u64) ?? "0"
+    let patch = parts.get(2u64) ?? "0"
+    version_format
+        .replace("$${raw}", raw)
+        .replace("$${major}", major)
+        .replace("$${minor}", minor)
+        .replace("$${patch}", patch)
+}
+
+/// Visible width of a rendered segment: skips ANSI CSI sequences and counts UTF-8 scalars.
+pub fn visible_width(s: str) -> u64 {
+    let width = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 27u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 91u8 {
+            i += 2u64
+            while i < s.len() {
+                let c = s.byte(i)
+                i += 1u64
+                if c >= 64u8 && c <= 126u8 { break }
+            }
+            continue
+        }
+        // Count UTF-8 lead bytes (and ASCII), skip continuation bytes.
+        if (b & 0xC0u8) != 0x80u8 { width += 1u64 }
+        i += 1u64
+    }
+    width
+}
+
+/// Repeat `s` `n` times.
+pub fn repeat_str(s: str, n: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() * n)
+    for _ in 0..n { out.push_str(s) }
+    out.to_str() ?? ""
+}
+
+/// Convert a float to text with at most two decimal places (for cost/percent values).
+pub fn format_float_trim(x: f64, decimals: u64) -> str {
+    let unit: i64 = if decimals >= 2u64 { 100i64 } else if decimals == 1u64 { 10i64 } else { 1i64 }
+    let scale: f64 = if decimals >= 2u64 { 100.0 } else if decimals == 1u64 { 10.0 } else { 1.0 }
+    let scaled = (x * scale + 0.5).floor()
+    let neg = scaled < 0.0
+    let abs = if neg { -scaled } else { scaled }
+    let total = abs.to_i64()
+    let whole = total / unit
+    let frac = total % unit
+    let sign = if neg { "-" } else { "" }
+    if decimals >= 2u64 && frac != 0i64 {
+        if frac % 10i64 == 0i64 { return "$sign$whole.${frac / 10i64}" }
+        return "$sign$whole.${pad2(frac.to_u64())}"
+    }
+    if decimals == 1u64 && frac != 0i64 { return "$sign$whole.$frac" }
+    "$sign$whole"
+}

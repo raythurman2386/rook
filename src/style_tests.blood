@@ -1,0 +1,41 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "style parses hex truecolor and bold" {
+    let pal = Map.new<str, str>()
+    let s = parse_style("bold #78b89b", pal)
+    assert s.bold
+    assert s.italic == false
+    assert s.fg == Option.Some("#78b89b")
+    assert style_prefix(s) == "\x1b[1;38;2;120;184;155m"
+}
+
+test "style resolves palette names recursively" {
+    let pal = Map.new<str, str>()
+    pal.insert("forest", "#78b89b")
+    pal.insert("canopy", "forest")
+    let s = parse_style("bold fg:canopy bg:purple", pal)
+    assert s.bold
+    assert s.fg == Option.Some("#78b89b")
+    assert s.bg == Option.Some("purple")
+    assert style_prefix(s) == "\x1b[1;38;2;120;184;155;45m"
+}
+
+test "style supports 256-color and named bright colors" {
+    let pal = Map.new<str, str>()
+    let s = parse_style("fg:27 bg:bright-red italic underline", pal)
+    assert s.italic && s.underline
+    assert s.fg == Option.Some("27")
+    assert s.bg == Option.Some("bright-red")
+    assert style_prefix(s) == "\x1b[3;4;38;5;27;101m"
+}
+
+test "apply_style omits escapes for plain style or disabled color" {
+    let pal = Map.new<str, str>()
+    let plain = parse_style("", pal)
+    assert apply_style(plain, "hello", true) == "hello"
+    let bold = parse_style("bold", pal)
+    assert apply_style(bold, "hello", false) == "hello"
+    assert apply_style(bold, "hello", true) == "\x1b[1mhello\x1b[0m"
+}

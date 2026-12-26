@@ -1,0 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Workspace rooted at rook, with first-party Blood library sources vendored under vendor/.
+Workspace {
+    members: [".", "vendor/*"]
+    toolchain: "0.0.22"
+}

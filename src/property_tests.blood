@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+/// Random UTF-8 and format-like inputs must never make the format renderer panic or loop.
+test "format renderer never traps on arbitrary UTF-8" (seed: u64, mut random: std.Tape) {
+    let s = random.utf8(64)
+    let vars = Map.new<str, str>()
+    vars.insert("a", "x")
+    vars.insert("b", "y")
+    let pal = Map.new<str, str>()
+    let (out, _) = render_format(s, vars, pal, random.bool())
+    assert out.len() <= s.len() + 256
+}
+
+priv fn is_clean_version_token(v: str) -> bool {
+    if v.is_empty() { return true }
+    if v.byte(0u64) < 48u8 || v.byte(0u64) > 57u8 { return false }
+    if v.byte(v.len() - 1u64) < 48u8 || v.byte(v.len() - 1u64) > 57u8 { return false }
+    for i in 0..v.len() {
+        let b = v.byte(i)
+        if !((b >= 48u8 && b <= 57u8) || b == 46u8) { return false }
+    }
+    true
+}
+
+/// Version parsing always returns either empty or a clean dotted numeric token.
+test "version parser never traps and only returns clean tokens" (seed: u64, mut random: std.Tape) {
+    let s = random.utf8(96)
+    let allow_plain = random.bool()
+    let v = parse_version_output(s, allow_plain)
+    assert is_clean_version_token(v)
+}
+
+/// Visible width never exceeds byte length and ignores ANSI escapes.
+test "visible width is bounded by byte length" (seed: u64, mut random: std.Tape) {
+    let s = random.utf8(64)
+    assert visible_width(s) <= s.len()
+    assert visible_width("\x1b[1;38;2;120;184;155mabc\x1b[0m") == 3u64
+}

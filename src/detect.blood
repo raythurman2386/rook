@@ -1,0 +1,276 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Directory, Git and VCS detection. All filesystem reads live here; rendering stays pure.
+namespace rook
+
+pub struct GitCounts {
+    pub conflicted: u64 = 0
+    pub staged: u64 = 0
+    pub modified: u64 = 0
+    pub deleted: u64 = 0
+    pub untracked: u64 = 0
+    pub renamed: u64 = 0
+    pub typechanged: u64 = 0
+    pub stashed: u64 = 0
+    pub ahead: u64 = 0
+    pub behind: u64 = 0
+}
+
+pub struct Detection {
+    pub files: Vec<str> = []
+    pub folders: Vec<str> = []
+    pub branch: Option<str> = .None
+    pub commit: str = ""
+    pub counts: Option<GitCounts> = .None
+    pub repo_root: Option<str> = .None
+    pub git_state: str = ""
+    pub git_progress_current: str = ""
+    pub git_progress_total: str = ""
+    pub vcs: str = ""
+    pub cwd_read_only: bool = false
+}
+
+pub fn Detection.empty() -> Detection {
+    Detection {}
+}
+
+/// Inspect one directory (one `Fs.list`) and, if present, its Git repository.
+/// I/O errors are treated as "no detection" so a prompt never fails to render.
+pub fn detect(cwd: str) -> Detection needs { std.sys.Fs } {
+    detect_with_options(cwd, true)
+}
+
+/// Like `detect`, but skips the full worktree status scan unless `with_status` is true.
+/// Branch, commit, state and repo-root discovery remain cheap (no worktree walk).
+pub fn detect_with_options(cwd: str, with_status: bool) -> Detection needs { std.sys.Fs } {
+    let det = Detection.empty()
+    let entries: Option<Vec<std.sys.DirEntry>> = (try std.sys.Fs.list(cwd)).ok()
+    if entries is .Some(list) {
+        for e in move list {
+            if e.kind is std.sys.FileKind.Dir {
+                det.folders.push(e.name)
+            } else {
+                det.files.push(e.name)
+            }
+        }
+    }
+    let st: Option<std.sys.Stat> = (try std.sys.Fs.lstat(cwd)).ok()
+    if st is .Some(meta) {
+        if meta.mode != 0u16 && (meta.mode & 0o222u16) == 0u16 {
+            det.cwd_read_only = true
+        }
+    }
+
+    let repo: Option<git.Repo> = (try git.open(cwd)).ok()
+    if repo is .Some(r) {
+        det.vcs = "git"
+        det.repo_root = .Some(r.root.clone())
+        det.branch = git.refs.head_branch(r) ?? .None
+        let head: Option<git.Oid> = git.refs.resolve_head(r) ?? .None
+        if head is .Some(oid) { det.commit = oid.short_hex(7u64) }
+        let (state, cur, total) = detect_git_state(r.git_dir)
+        det.git_state = state
+        det.git_progress_current = cur
+        det.git_progress_total = total
+        det.counts = scan_git_counts(cwd, r, det.branch.is_some(), with_status)
+    } else {
+        if has_folder(det.folders, ".jj") { det.vcs = "jj" }
+        else if has_folder(det.folders, ".hg") { det.vcs = "hg" }
+        else if has_folder(det.folders, ".pijul") { det.vcs = "pijul" }
+        else if has_folder(det.folders, ".fsl") { det.vcs = "fossil" }
+    }
+    det
+}
+
+fn has_folder(folders: Vec<str>, name: str) -> bool {
+    for f in folders {
+        if f == name { return true }
+    }
+    false
+}
+
+/// Git state (`REBASING`, `MERGING`, ...) with optional rebase/am progress.
+priv fn detect_git_state(git_dir: str) -> (str, str, str) needs { std.sys.Fs } {
+    let rebase_merge = "$git_dir/rebase-merge"
+    if exists_quiet(rebase_merge) {
+        let cur = read_quiet("$rebase_merge/msgnum").trim().clone()
+        let total = read_quiet("$rebase_merge/end").trim().clone()
+        return ("REBASING", cur, total)
+    }
+    let rebase_apply = "$git_dir/rebase-apply"
+    if exists_quiet(rebase_apply) {
+        let cur = read_quiet("$rebase_apply/next").trim().clone()
+        let total = read_quiet("$rebase_apply/last").trim().clone()
+        let state = if exists_quiet("$rebase_apply/rebasing") {
+            "REBASING"
+        } else if exists_quiet("$rebase_apply/applying") {
+            "AM"
+        } else {
+            "AM/REBASE"
+        }
+        return (state, cur, total)
+    }
+    if exists_quiet("$git_dir/MERGE_HEAD") { return ("MERGING", "", "") }
+    if exists_quiet("$git_dir/REVERT_HEAD") { return ("REVERTING", "", "") }
+    if exists_quiet("$git_dir/CHERRY_PICK_HEAD") { return ("CHERRY-PICKING", "", "") }
+    if exists_quiet("$git_dir/BISECT_LOG") { return ("BISECTING", "", "") }
+    ("", "", "")
+}
+
+priv fn scan_git_counts(cwd: str, r: git.Repo, has_branch: bool, with_status: bool) -> Option<GitCounts> needs { std.sys.Fs } {
+    let counts = GitCounts {}
+    let log_path = "${r.git_dir}/logs/refs/stash"
+    counts.stashed = read_lines_quiet(log_path)
+    if counts.stashed == 0u64 && exists_quiet("${r.git_dir}/refs/stash") { counts.stashed = 1u64 }
+    if !with_status {
+        if has_branch || !exists_quiet("${r.git_dir}/HEAD") { return Option.Some(counts) }
+        return Option.Some(counts)
+    }
+    let entries: Option<Vec<git.status.Entry>> = (try git.status.status(r, git.status.Options.default())).ok()
+    if entries is .Some(status_entries) {
+        for entry in move status_entries {
+            if !(entry.conflict is git.status.ConflictState.None) {
+                counts.conflicted += 1
+            }
+            match entry.index {
+                .Added | .Modified | .Deleted => counts.staged += 1,
+                .TypeChanged => counts.typechanged += 1,
+                _ => (),
+            }
+            match entry.worktree {
+                .Added | .Modified => counts.modified += 1,
+                .Deleted => counts.deleted += 1,
+                .TypeChanged => {
+                    if entry.index is git.status.IndexState.TypeChanged {
+                        counts.renamed += 1
+                    } else {
+                        counts.typechanged += 1
+                    }
+                }
+                .Untracked => counts.untracked += 1,
+                _ => (),
+            }
+            if entry.index is git.status.IndexState.Deleted {
+                counts.deleted += 1
+            }
+        }
+    }
+    let _ = cwd
+    Option.Some(counts)
+}
+
+priv fn exists_quiet(path: str) -> bool needs { std.sys.Fs } {
+    let r: Option<bool> = (try std.sys.Fs.exists(path)).ok()
+    r ?? false
+}
+
+priv fn read_quiet(path: str) -> str needs { std.sys.Fs } {
+    let r: Option<str> = (try std.sys.Fs.read_text(path)).ok()
+    r ?? ""
+}
+
+priv fn read_lines_quiet(path: str) -> u64 needs { std.sys.Fs } {
+    let text = read_quiet(path)
+    if text.is_empty() { return 0u64 }
+    text.lines().len()
+}
+
+/// Starship-style detection matching with negative (`!`) overrides.
+/// Returns true when no positive rule is configured, or when any positive rule
+/// matches and no negative rule matches.
+pub fn matches_detect(m: ModuleConfig, files: Vec<str>, folders: Vec<str>) -> bool {
+    let positives = ModuleConfig.list(m, "detect_files")
+    let extensions = ModuleConfig.list(m, "detect_extensions")
+    let dirs = ModuleConfig.list(m, "detect_folders")
+    let has_positive = !positives.is_empty() || !extensions.is_empty() || !dirs.is_empty()
+
+    let positive_hit = !has_positive
+    let negative_hit = false
+
+    for rule in positives {
+        if rule.starts_with("!") {
+            if any_name_matches(files, rule[1u64..rule.len()]) { negative_hit = true }
+        } else if any_name_matches(files, rule) {
+            positive_hit = true
+        }
+    }
+    for rule in extensions {
+        if rule.starts_with("!") {
+            if any_extension_matches(files, rule[1u64..rule.len()]) { negative_hit = true }
+        } else if any_extension_matches(files, rule) {
+            positive_hit = true
+        }
+    }
+    for rule in dirs {
+        if rule.starts_with("!") {
+            if any_name_matches(folders, rule[1u64..rule.len()]) { negative_hit = true }
+        } else if any_name_matches(folders, rule) {
+            positive_hit = true
+        }
+    }
+    positive_hit && !negative_hit
+}
+
+priv fn any_name_matches(names: Vec<str>, target: str) -> bool {
+    for name in names {
+        if name == target { return true }
+    }
+    false
+}
+
+/// Match both the last extension (`foo.bar.tar.gz` -> `gz`) and everything
+/// after the first dot (`bar.tar.gz`), but never dotfiles themselves.
+priv fn any_extension_matches(names: Vec<str>, ext: str) -> bool {
+    if ext.is_empty() { return false }
+    for name in names {
+        if name.starts_with(".") { continue }
+        let first = name.find(".") ?? continue
+        let last = last_dot(name) ?? continue
+        if first < name.len() && name[first + 1u64..name.len()] == ext { return true }
+        if last < name.len() && name[last + 1u64..name.len()] == ext { return true }
+    }
+    false
+}
+
+priv fn last_dot(s: str) -> Option<u64> {
+    let i = s.len()
+    while i > 0u64 {
+        let b = s.byte(i - 1u64)
+        if b == 46u8 { return .Some(i - 1u64) }
+        i -= 1u64
+    }
+    .None
+}
+
+/// True when configured `detect_env_vars` (or legacy `detect_variables`) match.
+/// An empty rule list matches; a list with only negative (`!VAR`) rules matches unless
+/// one of those variables is set; otherwise at least one positive variable must be set.
+pub fn matches_env(m: ModuleConfig, env: std.sys.EnvMap) -> bool {
+    let rules = ModuleConfig.list(m, "detect_env_vars")
+    if rules.is_empty() { rules = ModuleConfig.list(m, "detect_variables") }
+    if rules.is_empty() { return true }
+    let has_positive = false
+    let hit = false
+    for rule in rules {
+        if rule.starts_with("!") {
+            let name = rule[1u64..rule.len()].clone()
+            if env.get(name).is_some() { return false }
+        } else {
+            has_positive = true
+            if env.get(rule).is_some() { hit = true }
+        }
+    }
+    if has_positive { hit } else { true }
+}
+
+/// Like `matches_env`, but when no rules are configured returns false (no env trigger).
+pub fn matches_env_configured(m: ModuleConfig, env: std.sys.EnvMap) -> bool {
+    let rules = ModuleConfig.list(m, "detect_env_vars")
+    if rules.is_empty() { rules = ModuleConfig.list(m, "detect_variables") }
+    if rules.is_empty() { return false }
+    matches_env(m, env) && has_env_rule(rules)
+}
+
+pub fn has_env_rule(rules: Vec<str>) -> bool {
+    !rules.is_empty()
+}

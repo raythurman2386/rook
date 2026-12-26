@@ -1,0 +1,455 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Per-module variable tables for Starship-compatible format strings (pure).
+namespace rook
+
+pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette: Map<str, str>) -> Map<str, str> {
+    let m = Config.module(cfg, name)
+    let vars = Map.new<str, str>()
+    vars.insert("style", m.str("style", module_default_style(name)))
+    vars.insert("symbol", m.str("symbol", module_default_symbol(name)))
+
+    if name == "status" {
+        let sym = if ctx.status == 0u8 { m.str("success_symbol", "") } else { m.str("symbol", "❌") }
+        vars.insert("symbol", sym)
+        vars.insert("status", if ctx.status == 0u8 { "" } else { "${ctx.status}" })
+        vars.insert("int", "${ctx.status}")
+        vars.insert("hex_status", "${ctx.status}")
+    } else if name == "directory" {
+        directory_vars(mut vars, m, ctx, det)
+    } else if name == "git_branch" {
+        let raw = det.branch.clone() ?? ""
+        let tlen = m.int("truncation_length", 9223372036854775807u64)
+        vars.insert("branch", truncate_end(raw, tlen, m.str("truncation_symbol", "…")))
+        vars.insert("remote_branch", "")
+        vars.insert("symbol", m.str("symbol", module_default_symbol(name)))
+    } else if name == "git_commit" {
+        let hlen = m.int("commit_hash_length", 7u64)
+        let full = det.commit.clone()
+        let hash = if full.len() > hlen && hlen > 0u64 { full[0u64..hlen].clone() } else { full }
+        vars.insert("hash", hash)
+        vars.insert("commit", det.commit.clone())
+        vars.insert("tag", if m.bool("tag_disabled", true) { "" } else { ctx.fact("git_tag") })
+    } else if name == "git_state" {
+        vars.insert("state", git_state_label(det.git_state, m))
+        vars.insert("progress_current", det.git_progress_current.clone())
+        vars.insert("progress_total", det.git_progress_total.clone())
+    } else if name == "git_status" {
+        git_status_vars(mut vars, m, det)
+    } else if name == "cmd_duration" {
+        let min_time = m.int("min_time", 2000u64)
+        let dur = if ctx.duration_ms >= min_time { format_duration(ctx.duration_ms, m.bool("show_milliseconds", false)) } else { "" }
+        vars.insert("duration", dur)
+    } else if name == "time" {
+        vars.insert("time", if ctx.clock_text.is_empty() { format_clock_utc(ctx.now_ms) } else { ctx.clock_text.clone() })
+    } else if name == "jobs" {
+        let legacy = m.int("threshold", 1u64)
+        let legacy_on = m.has("threshold") && legacy != 1u64
+        let sym_th = if legacy_on { legacy } else { m.int("symbol_threshold", 1u64) }
+        let num_th = if legacy_on { legacy } else { m.int("number_threshold", 2u64) }
+        vars.insert("symbol", if ctx.jobs >= sym_th { m.str("symbol", "✦") } else { "" })
+        vars.insert("number", if ctx.jobs >= num_th { "${ctx.jobs}" } else { "" })
+    } else if name == "username" {
+        username_vars(mut vars, m, ctx)
+    } else if name == "hostname" {
+        hostname_vars(mut vars, m, ctx)
+    } else if name == "localip" {
+        vars.insert("localipv4", ctx.localip.clone())
+        vars.insert("ipv4", ctx.localip.clone())
+    } else if name == "shlvl" {
+        vars.insert("shlvl", Context.get(ctx, "SHLVL") ?? "")
+    } else if name == "singularity" {
+        vars.insert("env", Context.get(ctx, "SINGULARITY_NAME") ?? ctx.fact("singularity_env"))
+    } else if name == "kubernetes" {
+        kubernetes_vars(mut vars, m, ctx)
+    } else if name == "nats" {
+        vars.insert("name", ctx.fact("nats_name"))
+    } else if name == "vcsh" {
+        vars.insert("repo", ctx.fact("vcsh_repo"))
+    } else if name == "fossil_branch" {
+        let tlen = m.int("truncation_length", 9223372036854775807u64)
+        vars.insert("branch", truncate_end(ctx.fact("fossil_branch"), tlen, m.str("truncation_symbol", "…")))
+    } else if name == "fossil_metrics" {
+        vars.insert("added", ctx.fact("fossil_added"))
+        vars.insert("deleted", ctx.fact("fossil_deleted"))
+        vars.insert("added_style", m.str("added_style", "bold green"))
+        vars.insert("deleted_style", m.str("deleted_style", "bold red"))
+    } else if name == "git_metrics" {
+        vars.insert("added", ctx.fact("git_added"))
+        vars.insert("deleted", ctx.fact("git_deleted"))
+        vars.insert("added_style", m.str("added_style", "bold green"))
+        vars.insert("deleted_style", m.str("deleted_style", "bold red"))
+    } else if name == "hg_branch" {
+        let tlen = m.int("truncation_length", 9223372036854775807u64)
+        vars.insert("branch", truncate_end(ctx.fact("hg_branch"), tlen, m.str("truncation_symbol", "…")))
+        vars.insert("topic", "")
+    } else if name == "hg_state" {
+        vars.insert("state", ctx.fact("hg_state"))
+    } else if name == "pijul_channel" {
+        let tlen = m.int("truncation_length", 9223372036854775807u64)
+        vars.insert("channel", truncate_end(ctx.fact("pijul_channel"), tlen, m.str("truncation_symbol", "…")))
+    } else if name == "jj_bookmark" {
+        vars.insert("bookmark", ctx.fact("jj_bookmark"))
+        vars.insert("remote", "")
+        vars.insert("diverged", "")
+        vars.insert("overflow_count", "")
+    } else if name == "jj_change" {
+        vars.insert("change", ctx.fact("jj_change"))
+    } else if name == "jj_metrics" {
+        vars.insert("added", ctx.fact("jj_added"))
+        vars.insert("deleted", ctx.fact("jj_deleted"))
+        vars.insert("added_style", m.str("added_style", "bold green"))
+        vars.insert("deleted_style", m.str("deleted_style", "bold red"))
+    } else if name == "jj_status" {
+        vars.insert("all", ctx.fact("jj_status"))
+    } else if name == "docker_context" {
+        vars.insert("context", ctx.fact("docker_context"))
+    } else if name == "package" {
+        let raw = ctx.fact("package_version")
+        vars.insert("version", format_version(raw, m.str("version_format", r#"v${raw}"#)))
+        vars.insert("raw", raw)
+    } else if name == "nix_shell" {
+        let state = match (Context.get(ctx, "IN_NIX_SHELL") ?? "").clone() {
+            s if s == "pure" => m.str("pure_msg", "pure"),
+            s if s == "impure" => m.str("impure_msg", "impure"),
+            _ => m.str("unknown_msg", ""),
+        }
+        vars.insert("state", state)
+        vars.insert("name", Context.get(ctx, "NIX_SHELL_PHRASE") ?? "")
+    } else if name == "conda" {
+        vars.insert("environment", conda_env_name(ctx, m))
+    } else if name == "pixi" {
+        let raw = ctx.versions.get_cloned("pixi") ?? ""
+        let vf = m.str("version_format", r#"v${raw}"#)
+        vars.insert("version", format_version(raw, vf))
+        vars.insert("environment", Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? ctx.fact("pixi_environment"))
+    } else if name == "meson" {
+        let tlen = m.int("truncation_length", 4294967295u64)
+        vars.insert("project", truncate_end(ctx.fact("meson_project"), tlen, m.str("truncation_symbol", "…")))
+    } else if name == "spack" {
+        let tlen = m.int("truncation_length", 1u64)
+        vars.insert("environment", truncate_env_path(ctx.fact("spack_environment"), tlen))
+    } else if name == "memory_usage" {
+        vars.insert("ram", ctx.fact("memory_ram"))
+        vars.insert("swap", ctx.fact("memory_swap"))
+    } else if name == "aws" {
+        aws_vars(mut vars, m, ctx)
+    } else if name == "gcloud" {
+        gcloud_vars(mut vars, m, ctx)
+    } else if name == "openstack" {
+        vars.insert("cloud", ctx.fact("openstack_cloud"))
+        vars.insert("project", ctx.fact("openstack_project"))
+        vars.insert("region", ctx.fact("openstack_region"))
+    } else if name == "azure" {
+        let sub = ctx.fact("azure_subscription")
+        let aliases = m.table("subscription_aliases") ?? Map.new<str, str>()
+        vars.insert("subscription", aliases.get_cloned(sub.clone()) ?? sub)
+        vars.insert("username", ctx.fact("azure_username"))
+    } else if name == "scaleway" {
+        let prof = ctx.fact("scaleway_profile")
+        let aliases = m.table("profile_aliases") ?? Map.new<str, str>()
+        vars.insert("profile", aliases.get_cloned(prof.clone()) ?? prof)
+        vars.insert("zone", ctx.fact("scaleway_zone"))
+        vars.insert("region", ctx.fact("scaleway_region"))
+        vars.insert("organization", ctx.fact("scaleway_organization"))
+        vars.insert("project", ctx.fact("scaleway_project"))
+    } else if name == "pulumi" {
+        vars.insert("username", ctx.fact("pulumi_username"))
+        vars.insert("stack", ctx.fact("pulumi_stack"))
+    } else if name == "direnv" {
+        vars.insert("loaded", if ctx.fact("direnv_loaded") == "loaded" { m.str("loaded_msg", "loaded") } else { m.str("unloaded_msg", "not loaded") })
+        let deny = ctx.fact("direnv_allowed") == "denied"
+        vars.insert("allowed", if ctx.fact("direnv_allowed") == "allowed" { m.str("allowed_msg", "allowed") } else if deny { m.str("denied_msg", "denied") } else { m.str("not_allowed_msg", "not allowed") })
+        vars.insert("rc_path", ctx.fact("direnv_rc_path"))
+    } else if name == "mise" {
+        let health = if ctx.fact("mise_health") == "unhealthy" { m.str("unhealthy_symbol", "unhealthy") } else { m.str("healthy_symbol", "healthy") }
+        vars.insert("health", health)
+    } else if name == "sudo" {
+        vars.insert("symbol", m.str("symbol", "🧙 "))
+    } else if name == "battery" {
+        battery_vars(mut vars, m, ctx)
+    } else if name == "container" {
+        vars.insert("name", ctx.fact("container_name"))
+    } else if name == "netns" {
+        vars.insert("name", ctx.fact("netns_name"))
+    } else if name == "os" {
+        let key = ctx.fact("os_key")
+        let syms = m.table("symbols") ?? Map.new<str, str>()
+        vars.insert("symbol", syms.get_cloned(key.clone()) ?? default_os_symbol(key))
+    } else if name == "shell" {
+        vars.insert("indicator", shell_indicator(ctx, m))
+    } else if name == "claude_context" {
+        claude_context_vars(mut vars, m, ctx)
+    } else if name == "claude_cost" {
+        let cost = parse_f64_or(ctx.fact("claude_cost"), 0.0)
+        vars.insert("cost", format_float_trim(cost, 2u64))
+        vars.insert("style", claude_cost_display_style(m, cost))
+    } else if name == "claude_model" {
+        vars.insert("model", claude_model_value(ctx, m))
+    } else if name == "env_var" {
+        // Only used when the base env_var is rendered directly.
+        let val = env_var_value("env_var", ctx, cfg)
+        vars.insert("env_value", val)
+        vars.insert("symbol", m.str("symbol", "with "))
+        vars.insert("style", m.str("style", "dimmed black"))
+    } else if is_tool_module(name) {
+        tool_vars(mut vars, m, name, ctx)
+    }
+    vars
+}
+
+fn directory_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context, det: Detection) {
+    let trunc_len = m.int("truncation_length", 3u64)
+    let trunc_sym = m.str("truncation_symbol", "")
+    let home_sym = m.str("home_symbol", "~")
+    let subs = m.table("substitutions") ?? Map.new<str, str>()
+    let to_repo = m.bool("truncate_to_repo", true)
+    let style = m.str("style", "cyan bold")
+    let display = truncate_path(ctx.cwd.clone(), ctx.home, det.repo_root, trunc_len, trunc_sym, home_sym.clone(), to_repo, subs)
+    vars.insert("path", display)
+    vars.insert("read_only", if det.cwd_read_only { m.str("read_only", "🔒") } else { "" })
+    vars.insert("read_only_style", m.str("read_only_style", "red"))
+    let before = ""
+    let rootname = ""
+    let tail = ""
+    if det.repo_root is .Some(root) {
+        let base = std.path.parent(root) ?? "/"
+        let base_disp = if base == "/" {
+            "/"
+        } else if !ctx.home.is_empty() && base.starts_with("${ctx.home}/") {
+            "$home_sym${base[ctx.home.len()..base.len()]}"
+        } else if !ctx.home.is_empty() && base == ctx.home {
+            home_sym.clone()
+        } else {
+            base.clone()
+        }
+        before = if base_disp.ends_with("/") { base_disp } else { "$base_disp/" }
+        let idx = last_slash(root)
+        rootname = root[idx + 1u64..root.len()].clone()
+        if ctx.cwd.starts_with("$root/") { tail = ctx.cwd[root.len()..ctx.cwd.len()].clone() }
+    }
+    vars.insert("before_root_path", before)
+    vars.insert("repo_root", rootname)
+    vars.insert("repo_root_style", m.str("repo_root_style", style))
+    vars.insert("before_repo_root_style", m.str("before_repo_root_style", style))
+    if m.has("repo_root_style") || m.has("before_repo_root_style") {
+        // When repo_root_format is used, `$path` is the remainder after the repo root.
+        if det.repo_root is .Some(_) { vars.insert("path", tail) }
+    }
+}
+
+fn last_slash(s: str) -> u64 {
+    let i = s.len()
+    while i > 0u64 {
+        if s.byte(i - 1u64) == 47u8 { return i - 1u64 }
+        i -= 1u64
+    }
+    0u64
+}
+
+fn git_state_label(state: str, m: ModuleConfig) -> str {
+    if state == "REBASING" { m.str("rebase", "REBASING") }
+    else if state == "MERGING" { m.str("merge", "MERGING") }
+    else if state == "REVERTING" { m.str("revert", "REVERTING") }
+    else if state == "CHERRY-PICKING" { m.str("cherry_pick", "CHERRY-PICKING") }
+    else if state == "BISECTING" { m.str("bisect", "BISECTING") }
+    else if state == "AM" { m.str("am", "AM") }
+    else if state == "AM/REBASE" { m.str("am_or_rebase", "AM/REBASE") }
+    else { state.clone() }
+}
+
+fn count_sub(sym: str, n: u64) -> str {
+    sym.replace("$${count}", "${n}")
+}
+
+fn git_status_vars(mut vars: Map<str, str>, m: ModuleConfig, det: Detection) {
+    let c = det.counts.clone() ?? GitCounts {}
+    let co = if c.conflicted > 0u64 { m.str("conflicted", "=") } else { "" }
+    let st = if c.staged > 0u64 { m.str("staged", "+") } else { "" }
+    let mo = if c.modified > 0u64 { m.str("modified", "!") } else { "" }
+    let de = if c.deleted > 0u64 { m.str("deleted", "✘") } else { "" }
+    let re = if c.renamed > 0u64 { m.str("renamed", "»") } else { "" }
+    let tc = if c.typechanged > 0u64 { m.str("typechanged", "") } else { "" }
+    let un = if c.untracked > 0u64 { m.str("untracked", "?") } else { "" }
+    let sa = if c.stashed > 0u64 { m.str("stashed", r#"\$"#) } else { "" }
+    let ahead = if c.ahead > 0u64 { count_sub(m.str("ahead", "⇡"), c.ahead) } else { "" }
+    let behind = if c.behind > 0u64 { count_sub(m.str("behind", "⇣"), c.behind) } else { "" }
+    let ab = if c.ahead > 0u64 && c.behind > 0u64 {
+        m.str("diverged", "⇕")
+    } else if c.ahead > 0u64 {
+        ahead.clone()
+    } else if c.behind > 0u64 {
+        behind.clone()
+    } else if c.ahead == 0u64 && c.behind == 0u64 {
+        m.str("up_to_date", "")
+    } else {
+        ""
+    }
+    vars.insert("conflicted", co.clone())
+    vars.insert("staged", st.clone())
+    vars.insert("modified", mo.clone())
+    vars.insert("deleted", de.clone())
+    vars.insert("renamed", re.clone())
+    vars.insert("typechanged", tc.clone())
+    vars.insert("untracked", un.clone())
+    vars.insert("stashed", sa.clone())
+    vars.insert("ahead", ahead)
+    vars.insert("behind", behind)
+    vars.insert("diverged", m.str("diverged", "⇕"))
+    let all = ""
+    all.push(co); all.push(st); all.push(mo); all.push(de); all.push(re); all.push(tc); all.push(un); all.push(sa)
+    vars.insert("all_status", all)
+    vars.insert("ahead_behind", ab)
+}
+
+fn username_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let raw = if ctx.username.is_empty() { Context.get(ctx, "USER") ?? Context.get(ctx, "LOGNAME") ?? "" } else { ctx.username.clone() }
+    let aliases = m.table("aliases") ?? Map.new<str, str>()
+    let user = aliases.get_cloned(raw.clone()) ?? raw
+    vars.insert("user", user.clone())
+    let is_root = user == "root"
+    vars.insert("style", if is_root { m.str("style_root", "red bold") } else { m.str("style_user", "yellow bold") })
+}
+
+fn hostname_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let host = ctx.hostname.clone()
+    let trim_at = m.str("trim_at", ".")
+    let trimmed = host
+    if !trim_at.is_empty() {
+        let cut: u64 = trimmed.find(trim_at) ?? 18446744073709551615u64
+        if cut < trimmed.len() { trimmed = trimmed[0u64..cut].clone() }
+    }
+    let aliases = m.table("aliases") ?? Map.new<str, str>()
+    vars.insert("hostname", aliases.get_cloned(trimmed.clone()) ?? trimmed)
+    vars.insert("ssh_symbol", if ssh_detected(ctx) { m.str("ssh_symbol", "🌐 ") } else { "" })
+}
+
+fn kubernetes_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let ctx_aliases = m.table("context_aliases") ?? Map.new<str, str>()
+    let user_aliases = m.table("user_aliases") ?? Map.new<str, str>()
+    let kctx = ctx.fact("kube_context")
+    let kuser = ctx.fact("kube_user")
+    vars.insert("context", ctx_aliases.get_cloned(kctx.clone()) ?? kctx)
+    vars.insert("namespace", ctx.fact("kube_namespace"))
+    vars.insert("cluster", ctx.fact("kube_cluster"))
+    vars.insert("user", user_aliases.get_cloned(kuser.clone()) ?? kuser)
+}
+
+fn aws_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let prof = ctx.fact("aws_profile")
+    let aws_rg = ctx.fact("aws_region")
+    let p_aliases = m.table("profile_aliases") ?? Map.new<str, str>()
+    let r_aliases = m.table("region_aliases") ?? Map.new<str, str>()
+    vars.insert("profile", p_aliases.get_cloned(prof.clone()) ?? prof)
+    vars.insert("region", r_aliases.get_cloned(aws_rg.clone()) ?? aws_rg)
+    vars.insert("duration", ctx.fact("aws_duration"))
+}
+
+fn gcloud_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let account = ctx.fact("gcloud_account")
+    let domain = ctx.fact("gcloud_domain")
+    let project = ctx.fact("gcloud_project")
+    let g_rg = ctx.fact("gcloud_region")
+    let p_aliases = m.table("project_aliases") ?? Map.new<str, str>()
+    let r_aliases = m.table("region_aliases") ?? Map.new<str, str>()
+    vars.insert("account", account)
+    vars.insert("domain", domain)
+    vars.insert("project", p_aliases.get_cloned(project.clone()) ?? project)
+    vars.insert("region", r_aliases.get_cloned(g_rg.clone()) ?? g_rg)
+    vars.insert("active", ctx.fact("gcloud_active"))
+}
+
+fn battery_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let pct_text = ctx.fact("battery_percent_num")
+    let pct: u64 = (try std.num.parse_u64(pct_text)).ok() ?? 0u64
+    let state = ctx.fact("battery_state")
+    let symbol = if state == "Charging" {
+        m.str("charging_symbol", "󰂄 ")
+    } else if state == "Discharging" {
+        m.str("discharging_symbol", "󰂃 ")
+    } else if state == "Full" {
+        m.str("full_symbol", "󰁹 ")
+    } else if state == "Not charging" {
+        m.str("paused_symbol", "󱞜 ")
+    } else if state == "Unknown" || state.is_empty() {
+        m.str("unknown_symbol", "󰂑 ")
+    } else {
+        m.str("discharging_symbol", "󰂃 ")
+    }
+    let (dstyle, _) = battery_display_style(m, pct)
+    vars.insert("symbol", symbol)
+    vars.insert("percentage", ctx.fact("battery_percent"))
+    vars.insert("style", dstyle)
+}
+
+fn shell_indicator(ctx: Context, m: ModuleConfig) -> str {
+    match ctx.shell.clone() {
+        "bash" => m.str("bash_indicator", "bsh"),
+        "fish" => m.str("fish_indicator", "fsh"),
+        "zsh" => m.str("zsh_indicator", "zsh"),
+        "powershell" | "pwsh" => m.str("powershell_indicator", "psh"),
+        "ion" => m.str("ion_indicator", "ion"),
+        "elvish" => m.str("elvish_indicator", "esh"),
+        "tcsh" => m.str("tcsh_indicator", "tsh"),
+        "nu" | "nushell" => m.str("nu_indicator", "nu"),
+        "xonsh" => m.str("xonsh_indicator", "xsh"),
+        "cmd" => m.str("cmd_indicator", "cmd"),
+        _ => m.str("unknown_indicator", ""),
+    }
+}
+
+fn claude_context_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context) {
+    let pct_text = ctx.fact("claude_context")
+    let pct = parse_f64_or(pct_text, 0.0)
+    let width = m.int("gauge_width", 5u64)
+    let full = m.str("gauge_full_symbol", "█")
+    let partial = m.str("gauge_partial_symbol", "▒")
+    let empty = m.str("gauge_empty_symbol", "░")
+    let filled = 0u64
+    if pct > 0.0 && width > 0u64 {
+        let raw = (pct * width.to_f64()) / 100.0
+        filled = raw.floor().to_u64()
+        if filled > width { filled = width }
+    }
+    let rem = if width > 0u64 && pct > 0.0 {
+        let raw = (pct * width.to_f64()) / 100.0
+        let frac = raw - raw.floor()
+        if frac > 0.05 && filled < width { true } else { false }
+    } else { false }
+    let empty_n = if filled + (if rem { 1u64 } else { 0u64 }) < width { width - filled - (if rem { 1u64 } else { 0u64 }) } else { 0u64 }
+    let gauge = ""
+    gauge.push(repeat_str(full, filled))
+    if rem { gauge.push(partial) }
+    gauge.push(repeat_str(empty, empty_n))
+    vars.insert("gauge", gauge)
+    vars.insert("percentage", "${format_float_trim(pct, 0u64)}%")
+    vars.insert("style", claude_display_style(m, pct))
+}
+
+fn tool_vars(mut vars: Map<str, str>, m: ModuleConfig, name: str, ctx: Context) {
+    let raw = ctx.versions.get_cloned(name) ?? ""
+    let vf = m.str("version_format", tool_version_format(name))
+    vars.insert("version", format_version(raw, vf))
+    vars.insert("raw", raw)
+    vars.insert("name", ctx.fact("${name}.name"))
+    vars.insert("tfm", "")
+    vars.insert("vm_version", "")
+    vars.insert("switch_indicator", "")
+    vars.insert("switch_name", "")
+    let pyenv = if name == "python" && m.bool("pyenv_version_name", false) { m.str("pyenv_prefix", "pyenv ") } else { "" }
+    vars.insert("pyenv_prefix", pyenv)
+    let venv = Context.get(ctx, "VIRTUAL_ENV") ?? ""
+    let venv_name = if venv.is_empty() { "" } else { basename_of(venv) }
+    vars.insert("virtualenv", venv_name)
+    vars.insert("environment", Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? "")
+    vars.insert("workspace", ctx.fact("terraform_workspace"))
+}
+
+pub fn basename_of(path: str) -> str {
+    let p = path.clone()
+    while p.ends_with("/") && p.len() > 1u64 { p = p[0u64..p.len() - 1u64].clone() }
+    let idx = last_slash(p)
+    if idx == 0u64 && p.len() > 1u64 && p.byte(0u64) == 47u8 { return p[1u64..p.len()].clone() }
+    if idx + 1u64 >= p.len() { return p.clone() }
+    p[idx + 1u64..p.len()].clone()
+}

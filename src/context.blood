@@ -1,0 +1,65 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Prompt inputs. The core is pure: the host fills `Context` from env/clock/processes,
+/// while tests construct one directly.
+namespace rook
+
+pub enum Target {
+    Main
+    Right
+    Continuation { name: str }
+    Profile { name: str }
+}
+
+pub struct Context {
+    pub cwd: str
+    pub home: str
+    pub status: u8
+    pub duration_ms: u64
+    pub jobs: u64
+    pub shell: str
+    pub now_ms: u64
+    pub clock_text: str = ""
+    pub keymap: str = ""
+    pub right: bool
+    pub no_color: bool
+    pub env: std.sys.EnvMap
+    /// Raw tool versions gathered by the host for detected, enabled tool modules.
+    pub versions: Map<str, str>
+    /// Gathered facts: OS, cloud, container, battery, memory, VCS, custom module output, ...
+    pub facts: Map<str, str>
+    pub username: str = ""
+    pub hostname: str = ""
+    pub localip: str = ""
+    pub terminal_width: u64 = 80
+}
+
+pub fn Context.default() -> Context {
+    Context {
+        cwd: "/home/user"
+        home: "/home/user"
+        status: 0
+        duration_ms: 0
+        jobs: 0
+        shell: "bash"
+        now_ms: 0
+        right: false
+        no_color: false
+        env: std.sys.EnvMap.empty()
+        versions: Map.new<str, str>()
+        facts: Map.new<str, str>(),
+    }
+}
+
+pub fn Context.get(ctx: Context, name: str) -> Option<str> {
+    ctx.env.get(name)
+}
+
+pub fn Context.get_or(ctx: Context, name: str, fallback: str) -> str {
+    ctx.env.get(name) ?? fallback
+}
+
+/// Read a gathered fact, or an empty string when absent.
+pub fn Context.fact(ctx: Context, key: str) -> str {
+    ctx.facts.get_cloned(key) ?? ""
+}

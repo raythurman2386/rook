@@ -1,0 +1,15 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// `rook`: a Starship-compatible cross-shell prompt written in pure Blood.
+Package {
+    name: "rook"
+    version: "0.1.0"
+    src: "src"
+    entry: "rook.main"
+    caps: [.Fs, .Stdio, .Env, .Process, .Clock]
+    deps: [
+        Dep { name: "toml", source: .Path { path: "vendor/toml" } }
+        Dep { name: "git", source: .Path { path: "vendor/git" }, caps: [.Env, .Fs], allow_ffi: true }
+        Dep { name: "ansi", source: .Path { path: "vendor/ansi" } }
+    ]
+}

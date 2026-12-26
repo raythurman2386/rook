@@ -1,0 +1,203 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+priv fn test_cfg() -> Config {
+    parse_config("", "<test>") ?? fallback_config()
+}
+
+priv fn cfg_with(text: str) -> Config {
+    parse_config(text, "<test>") ?? fallback_config()
+}
+
+test "directory follows starship truncation and repo root" {
+    let empty = Map.new<str, str>()
+    assert truncate_path("/home/user/projects/rook/src", "/home/user", .None, 3u64, "", "~", true, empty) == "projects/rook/src"
+    assert truncate_path("/home/user", "/home/user", .None, 3u64, "", "~", true, empty) == "~"
+    assert truncate_path("/home/user/projects", "/home/user", .None, 3u64, "", "~", true, empty) == "~/projects"
+    assert truncate_path("/x/work/myrepo/pkg/a", "/home/user", .Some("/x/work/myrepo"), 3u64, "", "~", true, empty) == "myrepo/pkg/a"
+    assert truncate_path("/x/work/myrepo/pkg/a", "/home/user", .Some("/x/work/myrepo"), 2u64, "…/", "~", true, empty) == "…/pkg/a"
+    let subs = Map.new<str, str>()
+    subs.insert("src", "SRC")
+    assert truncate_path("/home/user/proj/src", "/home/user", .None, 3u64, "", "~", true, subs) == "~/proj/SRC"
+}
+
+test "status module is disabled by default and shows nonzero status when enabled" {
+    let cfg = test_cfg()
+    let ctx = Context.default()
+    ctx.status = 2
+    assert !module_active("status", ctx, cfg, Detection.empty())
+    let on = cfg_with("[status]\ndisabled = false\n")
+    let seg = module_segment("status", ctx, on, Detection.empty(), false)
+    assert seg.contains("2")
+    ctx.status = 0
+    assert module_segment("status", ctx, on, Detection.empty(), false) == ""
+}
+
+test "git branch and status render with starship defaults" {
+    let cfg = test_cfg()
+    let det = Detection {
+        branch: .Some("feat/rook"),
+        counts: .Some(GitCounts { staged: 2, modified: 1, untracked: 3, stashed: 1, ..GitCounts {} }),
+        ..Detection.empty()
+    }
+    let ctx = Context.default()
+    let branch = module_segment("git_branch", ctx, cfg, det.clone(), false)
+    assert branch.contains("feat/rook")
+    let st = module_segment("git_status", ctx, cfg, det, false)
+    assert st.contains("+") && st.contains("!") && st.contains("?")
+}
+
+test "cmd_duration honors min_time and human formatting" {
+    assert format_duration(500u64, false) == ""
+    assert format_duration(500u64, true) == "500ms"
+    assert format_duration(2000u64, false) == "2s"
+    assert format_duration(65000u64, false) == "1m05s"
+    assert format_duration(3661000u64, false) == "1h01m"
+    let cfg = test_cfg()
+    let ctx = Context.default()
+    ctx.duration_ms = 1500
+    assert module_segment("cmd_duration", ctx, cfg, Detection.empty(), false) == ""
+    ctx.duration_ms = 4500
+    assert module_segment("cmd_duration", ctx, cfg, Detection.empty(), false) == "took 4s "
+}
+
+test "character changes with exit status and vim keymap" {
+    let cfg = test_cfg()
+    let ctx = Context.default()
+    assert module_segment("character", ctx, cfg, Detection.empty(), false) == "❯ "
+    ctx.status = 1
+    assert module_segment("character", ctx, cfg, Detection.empty(), false) == "❯ "
+    assert module_segment("character", ctx, cfg, Detection.empty(), true).contains("\x1b[")
+    ctx.shell = "zsh"
+    ctx.keymap = "vicmd"
+    assert module_segment("character", ctx, cfg, Detection.empty(), false) == "❮ "
+    ctx.keymap = "viins"
+    assert module_segment("character", ctx, cfg, Detection.empty(), false) == "❯ "
+}
+
+test "tool modules show detected versions and respect disabled defaults" {
+    let cfg = test_cfg()
+    let ctx = Context.default()
+    ctx.versions.insert("rust", "1.85.0")
+    ctx.versions.insert("blood", "0.0.22")
+    ctx.versions.insert("cpp", "13.2.0")
+    let det = Detection { files: ["Cargo.toml", "package.blood", "main.cpp"], ..Detection.empty() }
+    assert module_segment("rust", ctx, cfg, det, false) == "via 🦀 v1.85.0 "
+    assert module_segment("blood", ctx, cfg, det, false) == "via 🩸 v0.0.22 "
+    assert module_segment("cpp", ctx, cfg, det, false) == ""
+    let on = cfg_with("[cpp]\ndisabled = false\n")
+    assert module_segment("cpp", ctx, on, det, false).contains("v13.2.0")
+}
+
+test "tool detection honors config overrides" {
+    let cfg = cfg_with("[rust]\ndetect_files = ['custom-manifest.toml']\ndetect_extensions = []\n")
+    let ctx = Context.default()
+    let det = Detection { files: ["Cargo.toml"], ..Detection.empty() }
+    assert !tool_detected_with_config("rust", cfg, det, ctx)
+    let det2 = Detection { files: ["custom-manifest.toml"], ..Detection.empty() }
+    assert tool_detected_with_config("rust", cfg, det2, ctx)
+}
+
+test "git_commit honors only_detached by default" {
+    let cfg = test_cfg()
+    let ctx = Context.default()
+    let attached = Detection { branch: .Some("main"), commit: "abc1234", ..Detection.empty() }
+    assert !module_active("git_commit", ctx, cfg, attached)
+    assert module_segment("git_branch", ctx, cfg, attached, false).contains("main")
+    let detached = Detection { branch: .None, commit: "abc1234", ..Detection.empty() }
+    assert module_active("git_commit", ctx, cfg, detached)
+    assert module_segment("git_commit", ctx, cfg, detached, false).contains("abc1234")
+}
+
+test "env_var submodules aggregate under $env_var" {
+    let cfg = cfg_with(r##"[env_var.MYVAR]
+variable = 'MYVAR'
+format = '[$symbol$env_value]($style) '
+symbol = 'E:'
+style = 'bold red'
+"##)
+    let ctx = Context.default()
+    assert module_segment("env_var", ctx, cfg, Detection.empty(), false) == ""
+    ctx.env = std.sys.EnvMap.empty().set("MYVAR", "val")?
+    assert module_active("env_var", ctx, cfg, Detection.empty())
+    assert module_segment("env_var", ctx, cfg, Detection.empty(), false) == "E:val "
+}
+
+test "custom submodules aggregate and honor output facts" {
+    let cfg = cfg_with(r##"[custom.foo]
+command = 'echo hello'
+format = '[$symbol($output )]($style)'
+symbol = 'X '
+style = 'bold green'
+"##)
+    let ctx = Context.default()
+    assert !module_active("custom", ctx, cfg, Detection.empty())
+    ctx.facts.insert("custom.foo.ok", "1")
+    ctx.facts.insert("custom.foo", "hello")
+    assert module_active("custom", ctx, cfg, Detection.empty())
+    assert module_segment("custom", ctx, cfg, Detection.empty(), false) == "X hello "
+}
+
+test "fill expands to the remaining terminal width" {
+    let cfg = cfg_with(r##"format = "$character$fill"
+add_newline = false
+"##)
+    let ctx = Context.default()
+    ctx.terminal_width = 12u64
+    let out = render_prompt(ctx, cfg, Detection.empty(), Target.Main, false)
+    assert out == "❯ .........."
+}
+
+test "system and cloud facts drive special modules" {
+    let cfg = cfg_with("[os]\ndisabled = false\n[kubernetes]\ndisabled = false\n[memory_usage]\ndisabled = false\nthreshold = 0\n")
+    let ctx = Context.default()
+    ctx.facts.insert("os_key", "Mint")
+    assert module_segment("os", ctx, cfg, Detection.empty(), false) == "🌿 "
+    ctx.facts.insert("kube_context", "prod")
+    ctx.facts.insert("kube_namespace", "api")
+    assert module_segment("kubernetes", ctx, cfg, Detection.empty(), false) == "☸ prod (api) in "
+    ctx.facts.insert("memory_ram", "2GiB/8GiB")
+    ctx.facts.insert("memory_swap", "0GiB/2GiB")
+    assert module_segment("memory_usage", ctx, cfg, Detection.empty(), false) == "via 🐏 2GiB/8GiB | 0GiB/2GiB "
+}
+
+test "vcs module aggregates git submodules" {
+    let cfg = test_cfg()
+    let det = Detection {
+        vcs: "git",
+        branch: .Some("main"),
+        counts: .Some(GitCounts { modified: 1, ..GitCounts {} }),
+        ..Detection.empty()
+    }
+    let seg = module_segment("vcs", Context.default(), cfg, det, false)
+    assert seg.contains("main")
+    assert seg.contains("[!]")
+}
+
+test "all Starship modules plus blood are registered" {
+    let mods = all_modules()
+    assert mods.len() == 112
+    for name in ["kubernetes", "battery", "package", "custom", "env_var", "blood", "fill", "vcs", "claude_model", "jj_status"] {
+        assert mods.contains(name)
+    }
+    let order = all_order_modules()
+    assert order.len() == 103
+    assert order.contains("blood")
+    assert order.get_cloned(0u64) == Option.Some("username")
+}
+
+test "full default prompt renders without ANSI leaks" {
+    let cfg = test_cfg()
+    let ctx = Context.default()
+    ctx.cwd = "/home/user/rook"
+    ctx.versions.insert("rust", "1.85.0")
+    ctx.facts.insert("os_key", "Linux")
+    ctx.shell = "bash"
+    let det = Detection { files: ["Cargo.toml"], ..Detection.empty() }
+    let prompt = render_prompt(ctx, cfg, det, Target.Main, false)
+    assert prompt.contains("via 🦀 v1.85.0")
+    assert prompt.contains("\n❯ ")
+    assert !prompt.contains("\x1b[")
+    assert !prompt.contains("🪶")
+}

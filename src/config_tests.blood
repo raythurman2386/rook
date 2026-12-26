@@ -1,0 +1,77 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "embedded default config has Starship defaults" {
+    let cfg = parse_config("", "<default>")?
+    assert cfg.format == r#"$all"#
+    assert cfg.add_newline == true
+    assert cfg.palette == ""
+    assert cfg.continuation_prompt.contains("∙")
+    assert module_disabled(cfg, "time") == true
+    assert module_disabled(cfg, "status") == true
+    assert module_disabled(cfg, "directory") == false
+    assert module_disabled(cfg, "cpp") == true
+    assert module_disabled(cfg, "rust") == false
+}
+
+test "user config overlays module options and merges keys" {
+    let cfg = parse_config("[directory]\nstyle = 'bold #ffffff'\ntruncation_length = 5\n", "test.toml")?
+    let dm = Config.module(cfg, "directory")
+    assert dm.str("style", "") == "bold #ffffff"
+    assert dm.int("truncation_length", 0) == 5
+    assert Config.disabled(cfg, "git_branch") == false
+    let cfg2 = overlay_config(cfg, "[directory]\ntruncation_symbol = '…/'\n", "second.toml")?
+    let dm2 = Config.module(cfg2, "directory")
+    assert dm2.int("truncation_length", 0) == 5
+    assert dm2.str("truncation_symbol", "") == "…/"
+}
+
+test "invalid TOML reports an error" {
+    let r = try parse_config("[broken", "bad.toml")
+    assert r.is_err()
+}
+
+test "detection matches extensions and respects negative rules" {
+    let files: Vec<str> = ["Cargo.toml", "main.rs"]
+    let folders: Vec<str> = ["src"]
+    let m = ModuleConfig {}
+    m.options.insert("detect_files", toml.Value.Array { items: [toml.Value.Str { v: "Cargo.toml" }] })
+    assert matches_detect(m, files, folders)
+    m.options.insert("detect_files", toml.Value.Array { items: [toml.Value.Str { v: "!Cargo.toml" }] })
+    assert !matches_detect(m, files, folders)
+}
+
+test "extension matching covers both first and last dots and skips dotfiles" {
+    let m = ModuleConfig {}
+    m.options.insert("detect_extensions", toml.Value.Array { items: [toml.Value.Str { v: "tar.gz" }] })
+    assert matches_detect(m, ["backup.tar.gz"], [])
+    m.options.insert("detect_extensions", toml.Value.Array { items: [toml.Value.Str { v: "gz" }] })
+    assert matches_detect(m, ["backup.tar.gz"], [])
+    assert !matches_detect(m, [".gitignore"], [])
+}
+
+test "env detection supports positive and negated variables" {
+    let m = ModuleConfig {}
+    m.options.insert("detect_env_vars", toml.Value.Array { items: [toml.Value.Str { v: "MY_TEST_TRIGGER" }] })
+    let env = std.sys.EnvMap.empty().set("MY_TEST_TRIGGER", "1")?
+    assert matches_env(m, env)
+    assert !matches_env(m, std.sys.EnvMap.empty())
+}
+
+test "array-of-tables options parse (battery display)" {
+    let cfg = parse_config("[[battery.display]]\nthreshold = 15\nstyle = 'bold red'\n[[battery.display]]\nthreshold = 30\nstyle = 'bold yellow'\n", "b.toml")?
+    let tables = Config.module(cfg, "battery").array_tables("display")
+    assert tables.len() == 2
+    assert tables.get(0u64)?.int("threshold", 0) == 15
+    assert tables.get(1u64)?.str("style", "") == "bold yellow"
+}
+
+test "nested module tables parse (os.symbols, profiles, env_var, custom)" {
+    let cfg = parse_config("[os.symbols]\nUbuntu = 'U '\n\n[profiles]\nfield.format = 'X'\n\n[env_var.MYVAR]\nvariable = 'MYVAR'\n\n[custom.foo]\ncommand = 'echo hi'\n", "n.toml")?
+    let syms = Config.module(cfg, "os").table("symbols") ?? Map.new<str, str>()
+    assert syms.get_cloned("Ubuntu") == Option.Some("U ")
+    assert cfg.profiles.get_cloned("field.format") == Option.Some("X")
+    assert Config.module(cfg, "env_var.MYVAR").str("variable", "") == "MYVAR"
+    assert Config.module(cfg, "custom.foo").str("command", "") == "echo hi"
+}
