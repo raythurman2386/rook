@@ -34,4 +34,5 @@ output, not source code) was captured from Starship v1.28.1 and embedded:
   `starship print-config --default`.
 - `src/presets.blood` — outputs of `starship preset <name>` for the 12 preset names.
 
-The ISC license text has the same terms as the MIT license text in [`LICENSE`](LICENSE).
+Starship's copyright notice and ISC permission notice are reproduced in full in
+[`vendor/STARSHIP-LICENSE.txt`](vendor/STARSHIP-LICENSE.txt).

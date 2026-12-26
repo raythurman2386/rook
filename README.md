@@ -262,7 +262,8 @@ docs/                 RESEARCH.md, CONFIGURATION.md, banner.svg
 
 - Inspired by [Starship](https://github.com/starship/starship) (ISC). Rook is an independent
   Blood implementation; no Rust source code is included. The computed default config and the
-  preset configs are captured from Starship v1.28.1 output for byte-identical parity.
+  preset configs are captured from Starship v1.28.1 output for byte-identical parity. See
+  [`vendor/STARSHIP-LICENSE.txt`](vendor/STARSHIP-LICENSE.txt) for Starship's ISC license.
 - Built on [Blood](https://github.com/anomalyco/blood) and its first-party packages (`toml`, `git`,
   `diff`, `walk`, `ansi`), MIT licensed. See [`NOTICE.md`](NOTICE.md) and
   [`vendor/BLOOD-LICENSE.txt`](vendor/BLOOD-LICENSE.txt).
