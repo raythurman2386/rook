@@ -57,8 +57,8 @@ Rook also understands Blood projects via its one intentional addition, the `$blo
 ❯
 ```
 
-(`$blood` is active only in directories with `package.blood`, `workspace.blood`, `.blood` files or
-a `.blood/` folder. Disable it with `[blood] disabled = true` for strict Starship parity.)
+(`$blood` is active only in directories with `package.blood`, `workspace.blood`, or `.blood` files.
+Disable it with `[blood] disabled = true` for strict Starship parity.)
 
 ## Parity results (vs Starship v1.28.1)
 
