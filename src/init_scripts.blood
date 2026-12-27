@@ -207,7 +207,7 @@ set edit:rprompt = { __ROOK_BIN prompt --shell elvish --right }
 
 priv fn tcsh_init(bin: str) -> str {
     let script = r##"# rook shell integration (tcsh)
-set prompt = "`__ROOK_BIN prompt --shell tcsh`"
+alias precmd 'set prompt = "`__ROOK_BIN prompt --shell tcsh`"'
 "##
     script.replace("__ROOK_BIN", bin)
 }

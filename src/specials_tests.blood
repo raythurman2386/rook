@@ -66,6 +66,7 @@ test "wrap_escapes adds shell-specific non-printing markers" {
     assert wrap_escapes(raw.clone(), "bash") == exp
     assert wrap_escapes(raw.clone(), "fish") == raw
     assert wrap_escapes(raw.clone(), "zsh").contains("%{")
+    assert wrap_escapes(raw.clone(), "tcsh").contains("%{")
 }
 
 test "memory parser follows sysinfo formula" {

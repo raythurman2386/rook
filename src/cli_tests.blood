@@ -65,17 +65,27 @@ test "parse_cli handles Starship subcommands" {
         }
         _ => assert false,
     }
+    match parse_cli(["presets", "--list"]) {
+        CliCommand.Unknown { cmd } => assert cmd == "presets",
+        _ => assert false,
+    }
 }
 
 test "all presets exist and parse as valid TOML over defaults" {
     let names = preset_names()
-    assert names.len() == 12
+    assert names.len() == 14
     for name in names {
         let text = preset_text(name) ?? ""
         assert !text.is_empty()
         let cfg = parse_config(text, name.clone())?
         assert !cfg.format.is_empty()
     }
+    let gday = parse_config(preset_text("grok-day") ?? "", "grok-day")?
+    assert gday.palette == "grok_day"
+    assert Config.palette_colors(gday).get_cloned("accent") == Option.Some("#2f64d2")
+    let gnight = parse_config(preset_text("grok-night") ?? "", "grok-night")?
+    assert gnight.palette == "grok_night"
+    assert Config.palette_colors(gnight).get_cloned("accent") == Option.Some("#7aa2f7")
     assert preset_text("does-not-exist") is Option.None
 }
 
@@ -99,6 +109,7 @@ test "init scripts emit hooks for every supported shell" {
         let sc = init_script(sh, "rook") ?? ""
         assert sc.contains("--shell $sh")
     }
+    assert (init_script("tcsh", "rook") ?? "").contains("alias precmd")
     assert init_script("unknown-shell", "rook") is Option.None
 }
 

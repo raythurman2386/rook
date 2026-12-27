@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>rook — A Starship-compatible cross-shell prompt in pure Blood</title>
-  <meta name="description" content="Rook is a fast, Starship v1.28.1-compatible cross-shell prompt written from scratch in pure Blood. 112 modules, 12 presets, 10 shells, zero Rust, zero C, zero git subprocesses." />
+  <meta name="description" content="Rook is a fast, Starship v1.28.1-compatible cross-shell prompt written from scratch in pure Blood. 112 modules, 14 presets, 10 shells, zero Rust, zero C, zero git subprocesses." />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -43,7 +43,7 @@
             <p class="hero-lead">
               <strong>Rook</strong> is a drop-in reimplementation of Starship built from scratch in Blood —
               <strong>no Rust, no C, no <code>git</code> subprocesses</strong>. Full TOML compatibility,
-              112 modules, 12 presets, and up to <strong>2.78× faster</strong> prompt rendering.
+              112 modules, 14 presets, and up to <strong>2.78× faster</strong> prompt rendering.
             </p>
             <div class="hero-actions">
               <a href="#install" class="btn btn-primary">Get Started →</a>
@@ -99,8 +99,8 @@
             <div class="metric-label">Built-in modules</div>
           </div>
           <div>
-            <div class="metric-val">12</div>
-            <div class="metric-label">Starship presets</div>
+            <div class="metric-val">14</div>
+            <div class="metric-label">Built-in presets</div>
           </div>
           <div>
             <div class="metric-val">10</div>
@@ -165,7 +165,7 @@
             <div class="card-icon">🩸</div>
             <h3>Starship Parity + Native <code>$blood</code></h3>
             <p>
-              Byte-identical <code>print-config --default</code>, all 12 presets, palettes, profiles, and
+              Byte-identical <code>print-config --default</code>, all 12 Starship presets plus <code>grok-day</code> &amp; <code>grok-night</code>, palettes, profiles, and
               <code>claude-code</code> statusline support — plus a native <code>$blood</code> module for
               <code>package.blood</code>, <code>workspace.blood</code>, and <code>.blood</code> files.
             </p>
@@ -332,13 +332,15 @@ cd rook
           <pre><code id="shell-code">eval "$(rook init bash)"</code></pre>
         </div>
 
-        <h3 style="margin: 2.5rem 0 0.75rem; font-size: 1.15rem;">All 12 Starship Presets Included</h3>
+        <h3 style="margin: 2.5rem 0 0.75rem; font-size: 1.15rem;">14 Built-in Presets Included</h3>
         <p style="color: var(--text-muted); margin: 0 0 1rem; font-size: 0.94rem;">
-          Switch look &amp; feel instantly with <code>rook preset &lt;name&gt; -o ~/.config/rook.toml --force</code>:
+          All 12 Starship presets plus <code>grok-day</code> and <code>grok-night</code>. Switch instantly with <code>rook preset &lt;name&gt; -o ~/.config/rook.toml --force</code>:
         </p>
         <div class="presets-grid">
           <span class="preset-chip">bracketed-segments</span>
           <span class="preset-chip">catppuccin-powerline</span>
+          <span class="preset-chip" style="border-color: var(--border-blood); color: var(--text);">grok-day</span>
+          <span class="preset-chip" style="border-color: var(--border-blood); color: var(--text);">grok-night</span>
           <span class="preset-chip">gruvbox-rainbow</span>
           <span class="preset-chip">jetpack</span>
           <span class="preset-chip">nerd-font-symbols</span>

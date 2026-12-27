@@ -9,8 +9,8 @@ pub fn preset_names() -> Vec<str> {
     out
 }
 
-pub const PRESET_NAMES: [str; 12] = [
-    "bracketed-segments", "catppuccin-powerline", "gruvbox-rainbow", "jetpack", "nerd-font-symbols", "no-empty-icons", "no-nerd-font", "no-runtime-versions", "pastel-powerline", "plain-text-symbols", "pure-preset", "tokyo-night"
+pub const PRESET_NAMES: [str; 14] = [
+    "bracketed-segments", "catppuccin-powerline", "grok-day", "grok-night", "gruvbox-rainbow", "jetpack", "nerd-font-symbols", "no-empty-icons", "no-nerd-font", "no-runtime-versions", "pastel-powerline", "plain-text-symbols", "pure-preset", "tokyo-night"
 ]
 
 pub fn preset_bracketed_segments() -> str {
@@ -2645,10 +2645,272 @@ Pop = ""
 "##
 }
 
+pub fn preset_grok_day() -> str {
+    r##"# Grok Day — crisp high-contrast light-mode preset for rook
+"$schema" = 'https://starship.rs/config-schema.json'
+
+palette = 'grok_day'
+add_newline = true
+
+format = """
+$os\
+$directory\
+$git_branch\
+$git_status\
+$git_state\
+$blood\
+$rust\
+$nodejs\
+$python\
+$golang\
+$bun\
+$package\
+$cmd_duration\
+$line_break\
+$jobs\
+$status\
+$character"""
+
+right_format = "$time"
+
+[palettes.grok_day]
+canvas = '#f5f5f5'
+frame = '#eeeeee'
+card = '#e6e6e6'
+surface = '#dcdcdc'
+ink = '#262626'
+muted = '#666b73'
+accent = '#2f64d2'
+amber = '#a27612'
+magenta = '#7c3aed'
+green = '#15803d'
+red = '#c81e3a'
+
+[os]
+disabled = true
+style = 'bold ink'
+format = '[$symbol]($style) '
+
+[directory]
+style = 'bold accent'
+read_only = ' 🔒'
+read_only_style = 'bold red'
+format = '[$path]($style)[$read_only]($read_only_style) '
+truncation_length = 3
+truncation_symbol = '…/'
+
+[git_branch]
+symbol = ' '
+style = 'bold magenta'
+format = 'on [$symbol$branch]($style) '
+
+[git_status]
+style = 'bold red'
+format = '([\[$all_status$ahead_behind\]]($style) )'
+
+[git_state]
+style = 'bold amber'
+format = '\([$state( $progress_current/$progress_total)]($style)\) '
+
+[blood]
+symbol = '🩸 '
+style = 'bold red'
+format = 'via [$symbol($version )]($style)'
+
+[rust]
+symbol = '🦀 '
+style = 'bold red'
+format = 'via [$symbol($version )]($style)'
+
+[nodejs]
+symbol = ' '
+style = 'bold green'
+format = 'via [$symbol($version )]($style)'
+
+[python]
+symbol = '🐍 '
+style = 'bold amber'
+format = 'via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
+
+[golang]
+symbol = '🐹 '
+style = 'bold accent'
+format = 'via [$symbol($version )]($style)'
+
+[bun]
+symbol = '🥟 '
+style = 'bold ink'
+format = 'via [$symbol($version )]($style)'
+
+[package]
+symbol = '📦 '
+style = 'bold amber'
+format = 'is [$symbol$version]($style) '
+
+[cmd_duration]
+min_time = 2000
+style = 'bold amber'
+format = 'took [$duration]($style) '
+
+[time]
+disabled = false
+time_format = '%R'
+style = 'muted bg:frame'
+format = '[ $time ]($style)'
+
+[jobs]
+style = 'bold accent'
+format = '[$symbol$number]($style) '
+
+[status]
+disabled = false
+symbol = '✗ '
+style = 'bold red'
+format = '[$symbol$status]($style) '
+
+[character]
+success_symbol = '[❯](bold accent)'
+error_symbol = '[❯](bold red)'
+vimcmd_symbol = '[❮](bold amber)'
+"##
+}
+
+pub fn preset_grok_night() -> str {
+    r##"# Grok Night — near-black high-contrast dark-mode preset for rook
+"$schema" = 'https://starship.rs/config-schema.json'
+
+palette = 'grok_night'
+add_newline = true
+
+format = """
+$os\
+$directory\
+$git_branch\
+$git_status\
+$git_state\
+$blood\
+$rust\
+$nodejs\
+$python\
+$golang\
+$bun\
+$package\
+$cmd_duration\
+$line_break\
+$jobs\
+$status\
+$character"""
+
+right_format = "$time"
+
+[palettes.grok_night]
+canvas = '#0e0e0e'
+frame = '#161616'
+card = '#1a1a1a'
+surface = '#242424'
+ink = '#e1e1e1'
+muted = '#8a8f98'
+accent = '#7aa2f7'
+gold = '#e0af68'
+magenta = '#bb9af7'
+green = '#73daca'
+red = '#f7768e'
+
+[os]
+disabled = true
+style = 'bold ink'
+format = '[$symbol]($style) '
+
+[directory]
+style = 'bold accent'
+read_only = ' 🔒'
+read_only_style = 'bold red'
+format = '[$path]($style)[$read_only]($read_only_style) '
+truncation_length = 3
+truncation_symbol = '…/'
+
+[git_branch]
+symbol = ' '
+style = 'bold magenta'
+format = 'on [$symbol$branch]($style) '
+
+[git_status]
+style = 'bold red'
+format = '([\[$all_status$ahead_behind\]]($style) )'
+
+[git_state]
+style = 'bold gold'
+format = '\([$state( $progress_current/$progress_total)]($style)\) '
+
+[blood]
+symbol = '🩸 '
+style = 'bold red'
+format = 'via [$symbol($version )]($style)'
+
+[rust]
+symbol = '🦀 '
+style = 'bold red'
+format = 'via [$symbol($version )]($style)'
+
+[nodejs]
+symbol = ' '
+style = 'bold green'
+format = 'via [$symbol($version )]($style)'
+
+[python]
+symbol = '🐍 '
+style = 'bold gold'
+format = 'via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
+
+[golang]
+symbol = '🐹 '
+style = 'bold accent'
+format = 'via [$symbol($version )]($style)'
+
+[bun]
+symbol = '🥟 '
+style = 'bold ink'
+format = 'via [$symbol($version )]($style)'
+
+[package]
+symbol = '📦 '
+style = 'bold gold'
+format = 'is [$symbol$version]($style) '
+
+[cmd_duration]
+min_time = 2000
+style = 'bold gold'
+format = 'took [$duration]($style) '
+
+[time]
+disabled = false
+time_format = '%R'
+style = 'muted bg:frame'
+format = '[ $time ]($style)'
+
+[jobs]
+style = 'bold accent'
+format = '[$symbol$number]($style) '
+
+[status]
+disabled = false
+symbol = '✗ '
+style = 'bold red'
+format = '[$symbol$status]($style) '
+
+[character]
+success_symbol = '[❯](bold accent)'
+error_symbol = '[❯](bold red)'
+vimcmd_symbol = '[❮](bold gold)'
+"##
+}
+
 pub fn preset_text(name: str) -> Option<str> {
     match name {
         "bracketed-segments" => .Some(preset_bracketed_segments()),
         "catppuccin-powerline" => .Some(preset_catppuccin_powerline()),
+        "grok-day" => .Some(preset_grok_day()),
+        "grok-night" => .Some(preset_grok_night()),
         "gruvbox-rainbow" => .Some(preset_gruvbox_rainbow()),
         "jetpack" => .Some(preset_jetpack()),
         "nerd-font-symbols" => .Some(preset_nerd_font_symbols()),

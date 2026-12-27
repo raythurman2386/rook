@@ -42,6 +42,10 @@ priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             let _ = write_str(HELP_TEXT)
             0
         }
+        CliCommand.Unknown { cmd: unknown } => {
+            warn_err("rook: unknown command '$unknown' (run 'rook --help' for usage)")
+            2
+        }
         CliCommand.Time => {
             let _ = write_line("${std.time.wall_ns() / 1_000_000}")
             0

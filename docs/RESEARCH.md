@@ -59,7 +59,7 @@ Language details worth remembering:
 | Special modules | Defaults + pure parsers (kubeconfig, AWS, gcloud, Azure, Scaleway, direnv JSON, OS release, meminfo, manifests, …) | `specials.blood`, `gather.blood` |
 | Format/style engines | Recursive-descent format renderer; style parser; `wrap_escapes` | `format.blood`, `style.blood` |
 | Config | TOML parse/overlay, runtime defaults + Starship computed default for printing | `config.blood` |
-| Presets | 12 Starship preset TOMLs captured byte-for-byte | `presets.blood` |
+| Presets | 12 Starship preset TOMLs (byte-for-byte) + `grok-day` and `grok-night` | `presets.blood` |
 | CLI | `prompt`, `init` (10 shells), `module`, `print-config`, `explain`, `timings`, `preset`, `config`, `toggle`, `session`, `completions`, `statusline`, `bug-report`, `time` | `cli.blood`, `init_scripts.blood`, `main.blood` |
 | Performance | Needed-module analysis, lazy git status scan, rust man-page fast path, minimal runtime config | `modules.blood`, `gather.blood`, `config.blood` |
 

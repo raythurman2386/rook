@@ -28,7 +28,7 @@ Blood: no Rust code, no C code, no `git` subprocesses.
   `config`, `toggle`, `session`, `completions`, `statusline`, `bug-report`, `time`.
 - **Shell parity** — init hooks for bash, zsh, fish, PowerShell, elvish, tcsh, xonsh, nushell,
   ion and cmd; prompt escapes wrapped as `\[…\]` (bash) / `%{…%}` (zsh) like Starship.
-- **Presets** — all 12 Starship presets, byte-for-byte identical to `starship preset <name>`.
+- **Presets** — 14 built-in presets: all 12 Starship presets (byte-for-byte identical to `starship preset <name>`) plus `grok-day` and `grok-night`.
 - **Computed default config** — `rook print-config --default` is byte-identical to
   `starship print-config --default`.
 
@@ -74,7 +74,7 @@ Verified against the downloaded Starship v1.28.1 release binary on this machine:
   rust, python, c, cpp, perl and more.
 - **Profiles** (`[profiles] name = "format"`) and **`statusline claude-code`** (stdin JSON)
   byte-identical.
-- **`print-config --default`** byte-identical; all **12 presets** byte-identical.
+- **`print-config --default`** byte-identical; all **12 Starship presets** byte-identical (plus `grok-day` and `grok-night`).
 - **Git state** (`MERGING`, `REBASING 2/5`, …), git branch/commit/status byte-identical.
 
 Known deliberate differences:
@@ -166,8 +166,8 @@ Starship can load `config/rook.toml` directly.
 
 ```bash
 rook print-config --default               # Starship-identical computed defaults
-rook preset --list                        # all 12 Starship presets
-rook preset pure-preset -o ~/.config/rook.toml --force
+rook preset --list                        # 14 built-in presets (12 Starship + grok-day/grok-night)
+rook preset grok-night -o ~/.config/rook.toml --force
 rook config directory.truncation_length 4 # comment-preserving TOML edit
 rook toggle kubernetes                    # flips [kubernetes].disabled in place
 rook explain                              # modules rendered right now + descriptions
@@ -240,7 +240,7 @@ src/
   module_vars.blood   per-module variable tables (pure)
   modules.blood       module registry, activity gating, rendering, aggregates (pure)
   prompt.blood        top-level prompt assembly, $all expansion, $fill (pure)
-  presets.blood       the 12 Starship presets
+  presets.blood       14 built-in presets (12 Starship + grok-day & grok-night)
   cli.blood           pure CLI parser (all Starship subcommands/flags)
   init_scripts.blood  init/completions scripts for 10 shells
   util.blood          pure truncation, version parsing, duration/float/width helpers

@@ -34,6 +34,7 @@ pub enum CliCommand {
     Statusline { provider: str, props: Vec<str> }
     Version
     Help
+    Unknown { cmd: str }
 }
 
 pub fn default_prompt_cmd() -> CliCommand {
@@ -179,7 +180,10 @@ pub fn parse_cli(move args: Vec<str>) -> CliCommand {
         return CliCommand.Statusline { provider, props }
     }
 
-    // `prompt` or default: parse Starship property flags.
+    // `prompt` or flag-only default: parse Starship property flags.
+    if sub != "prompt" && !sub.starts_with("-") {
+        return CliCommand.Unknown { cmd: sub }
+    }
     let start = if sub == "prompt" { 1u64 } else { 0u64 }
     parse_prompt_args(move args, start)
 }
