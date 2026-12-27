@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>rook — A Starship-compatible cross-shell prompt in pure Blood</title>
+  <meta name="description" content="Rook is a fast, Starship v1.28.1-compatible cross-shell prompt written from scratch in pure Blood. 112 modules, 12 presets, 10 shells, zero Rust, zero C, zero git subprocesses." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="rook logo" />
+        <span>rook</span>
+        <span class="version-pill">v0.2.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Architecture</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#install">Install</a>
+        <a href="docs.html" class="keep-mobile">Docs</a>
+        <a href="https://github.com/raythurman2386/rook" class="nav-cta" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-grid">
+          <div>
+            <div class="eyebrow">
+              <span class="dot"></span>
+              <span>Written in pure Blood 0.0.22 · Starship v1.28.1 parity</span>
+            </div>
+            <h1>The cross-shell prompt forged in <span class="blood-grad">pure Blood.</span></h1>
+            <p class="hero-lead">
+              <strong>Rook</strong> is a drop-in reimplementation of Starship built from scratch in Blood —
+              <strong>no Rust, no C, no <code>git</code> subprocesses</strong>. Full TOML compatibility,
+              112 modules, 12 presets, and up to <strong>2.78× faster</strong> prompt rendering.
+            </p>
+            <div class="hero-actions">
+              <a href="#install" class="btn btn-primary">Get Started →</a>
+              <a href="docs.html" class="btn btn-secondary">Read Documentation</a>
+            </div>
+            <div class="quick-cmd">
+              <span class="prompt-sig">❯</span>
+              <code id="hero-cmd">git clone https://github.com/raythurman2386/rook &amp;&amp; cd rook &amp;&amp; ./install.sh</code>
+              <button class="copy-btn" data-copy="hero-cmd">Copy</button>
+            </div>
+          </div>
+
+          <div class="terminal-wrap">
+            <div class="terminal" aria-label="Interactive rook prompt preview">
+              <div class="terminal-bar">
+                <div class="terminal-dots" aria-hidden="true">
+                  <span></span><span></span><span></span>
+                </div>
+                <div class="terminal-title" id="terminal-title">freya@workstation — ~/Projects/rook (Blood 0.0.22)</div>
+                <div style="width:42px"></div>
+              </div>
+              <div class="terminal-body" id="terminal-body">
+                <div class="term-line"><span class="term-cyan">rook</span> on <span class="term-purple">⎇ main</span> <span class="term-blood">[!]</span> via <span class="term-blood">🩸 v0.0.22</span></div>
+                <div class="term-line"><span class="term-sage">❯</span> <span class="term-white">blood test src</span></div>
+                <div class="term-line term-dim">ok listed=0 picked=58 executed=58 passed=58 failed=0</div>
+                <div class="term-line">&nbsp;</div>
+                <div class="term-line"><span class="term-cyan">rook</span> on <span class="term-purple">⎇ main</span> <span class="term-blood">[!]</span> via <span class="term-blood">🩸 v0.0.22</span> took <span class="term-amber">2s</span></div>
+                <div class="term-line"><span class="term-sage">❯</span> <span class="cursor"></span></div>
+              </div>
+              <div class="scenario-bar" role="tablist" aria-label="Prompt scenarios">
+                <button class="scenario-btn active" data-scenario="blood">🩸 Blood Repo</button>
+                <button class="scenario-btn" data-scenario="rust">🦀 Rust + Git</button>
+                <button class="scenario-btn" data-scenario="error">✗ Exit + Jobs</button>
+                <button class="scenario-btn" data-scenario="cloud">☸ K8s + AWS</button>
+                <button class="scenario-btn" data-scenario="claude">🤖 Claude Code</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Metrics Strip -->
+    <div class="metrics">
+      <div class="container">
+        <div class="metrics-grid">
+          <div>
+            <div class="metric-val"><span class="accent">1.36</span> ms</div>
+            <div class="metric-label">Median render time</div>
+          </div>
+          <div>
+            <div class="metric-val">112</div>
+            <div class="metric-label">Built-in modules</div>
+          </div>
+          <div>
+            <div class="metric-val">12</div>
+            <div class="metric-label">Starship presets</div>
+          </div>
+          <div>
+            <div class="metric-val">10</div>
+            <div class="metric-label">Supported shells</div>
+          </div>
+          <div>
+            <div class="metric-val"><span class="accent">0</span></div>
+            <div class="metric-label">Git subprocesses</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Architecture / Why Blood -->
+    <section id="features">
+      <div class="container">
+        <div class="section-label">Pure Blood Architecture</div>
+        <h2 class="section-title">Engineered for speed, clarity, and effect safety.</h2>
+        <p class="section-sub">
+          Rook showcases what systems programming in Blood looks like in practice: explicit capability effects,
+          pure testable cores, vendored offline builds, and zero external runtime baggage.
+        </p>
+
+        <div class="cards-grid">
+          <article class="card">
+            <div class="card-icon">λ</div>
+            <h3>Effect-Isolated Pure Core</h3>
+            <p>
+              All I/O, clocks, and process spawning live behind Blood's explicit
+              <code>needs { std.sys.Fs, std.sys.Process, std.sys.Clock }</code> effects.
+              Format rendering, styling, and module assembly are 100% pure and fuzz-tested with <code>std.Tape</code>.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="6" y1="3" x2="6" y2="15"></line>
+                <circle cx="18" cy="6" r="3"></circle>
+                <circle cx="6" cy="18" r="3"></circle>
+                <path d="M18 9a9 9 0 0 1-9 9"></path>
+              </svg>
+            </div>
+            <h3>In-Process Pure-Blood Git</h3>
+            <p>
+              Branch resolution, detached HEAD hashes, rebase/merge states, and worktree status are read directly
+              from <code>.git</code> via Blood's pure-Blood <code>git</code> package — no spawning <code>git</code>
+              on every prompt.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">⚡</div>
+            <h3>Lazy Probing &amp; Fact Gathering</h3>
+            <p>
+              Rook analyzes your active format string and only probes tool versions or reads cloud, OS, and system
+              files for modules that are both referenced and enabled. Disabled modules cost zero I/O.
+            </p>
+          </article>
+
+          <article class="card">
+            <div class="card-icon">🩸</div>
+            <h3>Starship Parity + Native <code>$blood</code></h3>
+            <p>
+              Byte-identical <code>print-config --default</code>, all 12 presets, palettes, profiles, and
+              <code>claude-code</code> statusline support — plus a native <code>$blood</code> module for
+              <code>package.blood</code>, <code>workspace.blood</code>, <code>.blood</code> files, and <code>.blood/</code> folders.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Benchmarks -->
+    <section id="benchmarks">
+      <div class="container">
+        <div class="section-label">Benchmarks</div>
+        <h2 class="section-title">Up to 2.78× faster than Starship.</h2>
+        <p class="section-sub">
+          Measured on Linux x86-64 (Blood 0.0.22 <code>--release</code> vs Starship <code>v1.28.1</code>,
+          50 runs per scenario, median wall-clock process time including subprocess overhead; lower is better).
+        </p>
+
+        <div class="bench-box">
+          <div class="bench-legend">
+            <div class="legend-items">
+              <span class="legend-dot"><i style="background: var(--blood-bright)"></i> rook (pure Blood)</span>
+              <span class="legend-dot"><i style="background: #3d4454"></i> starship v1.28.1</span>
+            </div>
+            <span>Reproduce with <code>python3 tools/bench.py</code></span>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-header">
+              <span><strong>Git repo</strong> (<code>dropet-rs</code>) · directory-only format</span>
+              <span class="bench-speedup">2.78× faster</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-line">
+                <span class="bar-name">rook</span>
+                <div class="bar-bg"><div class="bar-fill-rook" style="width: 23.8%"></div></div>
+                <span class="bar-ms">1.55 ms</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-name">starship</span>
+                <div class="bar-bg"><div class="bar-fill-starship" style="width: 66%"></div></div>
+                <span class="bar-ms">4.30 ms</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-header">
+              <span><strong>Git repo</strong> (<code>dropet-rs</code>) · default configs</span>
+              <span class="bench-speedup">1.93× faster</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-line">
+                <span class="bar-name">rook</span>
+                <div class="bar-bg"><div class="bar-fill-rook" style="width: 51.8%"></div></div>
+                <span class="bar-ms">3.38 ms</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-name">starship</span>
+                <div class="bar-bg"><div class="bar-fill-starship" style="width: 100%"></div></div>
+                <span class="bar-ms">6.52 ms</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-header">
+              <span><strong>Git repo</strong> (<code>dropet-rs</code>) · directory + branch + status</span>
+              <span class="bench-speedup">1.90× faster</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-line">
+                <span class="bar-name">rook</span>
+                <div class="bar-bg"><div class="bar-fill-rook" style="width: 50.9%"></div></div>
+                <span class="bar-ms">3.32 ms</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-name">starship</span>
+                <div class="bar-bg"><div class="bar-fill-starship" style="width: 96.9%"></div></div>
+                <span class="bar-ms">6.32 ms</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-header">
+              <span><strong>Non-Git directory</strong> · default configs</span>
+              <span class="bench-speedup">1.56× faster</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-line">
+                <span class="bar-name">rook</span>
+                <div class="bar-bg"><div class="bar-fill-rook" style="width: 22.2%"></div></div>
+                <span class="bar-ms">1.45 ms</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-name">starship</span>
+                <div class="bar-bg"><div class="bar-fill-starship" style="width: 34.7%"></div></div>
+                <span class="bar-ms">2.26 ms</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="bench-row">
+            <div class="bench-header">
+              <span><strong>Non-Git directory</strong> · directory-only</span>
+              <span class="bench-speedup">1.52× faster</span>
+            </div>
+            <div class="bar-track">
+              <div class="bar-line">
+                <span class="bar-name">rook</span>
+                <div class="bar-bg"><div class="bar-fill-rook" style="width: 20.9%"></div></div>
+                <span class="bar-ms">1.36 ms</span>
+              </div>
+              <div class="bar-line">
+                <span class="bar-name">starship</span>
+                <div class="bar-bg"><div class="bar-fill-starship" style="width: 31.6%"></div></div>
+                <span class="bar-ms">2.06 ms</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Install & Shell Setup -->
+    <section id="install">
+      <div class="container">
+        <div class="section-label">Quick Start</div>
+        <h2 class="section-title">Build offline. Enable in one line.</h2>
+        <p class="section-sub">
+          All dependencies are vendored under <code>vendor/</code> — building requires Blood 0.0.22 and Clang 16+,
+          with zero network access.
+        </p>
+
+        <div class="code-block">
+          <div class="code-block-header">
+            <span>1. Build &amp; install to ~/.local/bin/rook</span>
+            <button class="copy-btn" data-copy="build-code">Copy</button>
+          </div>
+          <pre><code id="build-code">git clone https://github.com/raythurman2386/rook
+cd rook
+./install.sh                  # builds release binary + installs default ~/.config/rook.toml</code></pre>
+        </div>
+
+        <div class="tabs" role="tablist" aria-label="Shell setup">
+          <button class="tab-btn active" data-shell="bash">Bash</button>
+          <button class="tab-btn" data-shell="zsh">Zsh</button>
+          <button class="tab-btn" data-shell="fish">Fish</button>
+          <button class="tab-btn" data-shell="powershell">PowerShell</button>
+          <button class="tab-btn" data-shell="nushell">Nushell</button>
+          <button class="tab-btn" data-shell="elvish">Elvish</button>
+          <button class="tab-btn" data-shell="tcsh">tcsh</button>
+          <button class="tab-btn" data-shell="xonsh">xonsh</button>
+          <button class="tab-btn" data-shell="ion">Ion</button>
+          <button class="tab-btn" data-shell="cmd">cmd</button>
+        </div>
+
+        <div class="code-block">
+          <div class="code-block-header">
+            <span>2. Add to <strong id="shell-file" style="color:var(--text)">~/.bashrc</strong></span>
+            <button class="copy-btn" data-copy="shell-code">Copy</button>
+          </div>
+          <pre><code id="shell-code">eval "$(rook init bash)"</code></pre>
+        </div>
+
+        <h3 style="margin: 2.5rem 0 0.75rem; font-size: 1.15rem;">All 12 Starship Presets Included</h3>
+        <p style="color: var(--text-muted); margin: 0 0 1rem; font-size: 0.94rem;">
+          Switch look &amp; feel instantly with <code>rook preset &lt;name&gt; -o ~/.config/rook.toml --force</code>:
+        </p>
+        <div class="presets-grid">
+          <span class="preset-chip">bracketed-segments</span>
+          <span class="preset-chip">catppuccin-powerline</span>
+          <span class="preset-chip">gruvbox-rainbow</span>
+          <span class="preset-chip">jetpack</span>
+          <span class="preset-chip">nerd-font-symbols</span>
+          <span class="preset-chip">no-empty-icons</span>
+          <span class="preset-chip">no-nerd-font</span>
+          <span class="preset-chip">no-runtime-versions</span>
+          <span class="preset-chip">pastel-powerline</span>
+          <span class="preset-chip">plain-text-symbols</span>
+          <span class="preset-chip">pure-preset</span>
+          <span class="preset-chip">tokyo-night</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong>rook</strong> · MIT License · Copyright © 2026 Raymond Thurman · Built in
+        <a href="https://blood-lang.org/" target="_blank" rel="noopener" style="color: var(--blood-bright)">Blood</a>
+      </div>
+      <div class="footer-links">
+        <a href="docs.html">Documentation</a>
+        <a href="https://github.com/raythurman2386/rook" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/raythurman2386/rook/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Documentation — rook</title>
+  <meta name="description" content="Complete configuration, format language, 112-module reference, shell integration, and CLI documentation for rook." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="rook logo" />
+        <span>rook</span>
+        <span class="version-pill">v0.2.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="index.html">Home</a>
+        <a href="index.html#benchmarks">Benchmarks</a>
+        <a href="docs.html" class="active keep-mobile">Docs</a>
+        <a href="https://github.com/raythurman2386/rook" class="nav-cta" target="_blank" rel="noopener">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="docs-layout">
+    <aside class="docs-sidebar" aria-label="Documentation sections">
+      <div class="docs-nav-group">
+        <div class="docs-nav-title">Getting Started</div>
+        <ul class="docs-nav-list">
+          <li><a href="#install">Installation</a></li>
+          <li><a href="#shells">Shell Integration</a></li>
+          <li><a href="#config-path">Config Location</a></li>
+        </ul>
+      </div>
+      <div class="docs-nav-group">
+        <div class="docs-nav-title">Configuration</div>
+        <ul class="docs-nav-list">
+          <li><a href="#top-level">Top-Level Keys</a></li>
+          <li><a href="#format-lang">Format Strings</a></li>
+          <li><a href="#styles">Styles &amp; Palettes</a></li>
+          <li><a href="#profiles">Profiles &amp; Claude Code</a></li>
+          <li><a href="#submodules">Custom &amp; Env Vars</a></li>
+        </ul>
+      </div>
+      <div class="docs-nav-group">
+        <div class="docs-nav-title">Reference</div>
+        <ul class="docs-nav-list">
+          <li><a href="#modules">112 Modules</a></li>
+          <li><a href="#cli">CLI Commands</a></li>
+          <li><a href="#env">Environment Variables</a></li>
+          <li><a href="#development">Pure Blood Architecture</a></li>
+        </ul>
+      </div>
+    </aside>
+
+    <article class="docs-content">
+      <div class="section-label">Documentation</div>
+      <h1>Rook Reference Guide</h1>
+      <p>
+        Rook implements <strong>Starship v1.28.1's</strong> TOML configuration format, format language,
+        presets, profiles, and CLI surface in pure Blood 0.0.22 — plus the native <code>$blood</code>
+        language module. Existing <code>starship.toml</code> files work out of the box.
+      </p>
+
+      <h2 id="install">Installation</h2>
+      <p>
+        Prerequisites: <strong>Blood 0.0.22</strong> and <strong>Clang 16+</strong> (<code>lld</code> recommended).
+        All Blood packages are vendored under <code>vendor/</code>, so builds are completely offline and need no
+        <code>git</code> binary.
+      </p>
+      <div class="code-block">
+        <div class="code-block-header">
+          <span>install.sh</span>
+          <button class="copy-btn" data-copy="doc-install">Copy</button>
+        </div>
+        <pre><code id="doc-install">./install.sh                  # release build -> ~/.local/bin/rook + ~/.config/rook.toml
+./install.sh --force-config   # overwrite existing ~/.config/rook.toml (backs up old file)
+./install.sh --no-config      # install binary only</code></pre>
+      </div>
+
+      <h2 id="shells">Shell Integration</h2>
+      <p>
+        Rook ships init hooks for 10 shells via <code>rook init &lt;shell&gt;</code>:
+        <code>bash</code>, <code>zsh</code>, <code>fish</code>, <code>powershell</code>,
+        <code>elvish</code>, <code>tcsh</code>, <code>xonsh</code>, <code>nushell</code>,
+        <code>ion</code>, and <code>cmd</code>.
+      </p>
+      <div class="code-block">
+        <div class="code-block-header">
+          <span>Common shell rc snippets</span>
+          <button class="copy-btn" data-copy="doc-shells">Copy</button>
+        </div>
+        <pre><code id="doc-shells"># ~/.bashrc
+eval "$(rook init bash)"
+
+# ~/.zshrc
+eval "$(rook init zsh)"
+
+# ~/.config/fish/config.fish
+rook init fish | source
+
+# PowerShell ($PROFILE)
+rook init powershell | Out-String | Invoke-Expression</code></pre>
+      </div>
+      <p>
+        <code>rook prompt</code> wraps ANSI escape sequences in <code>\[…\]</code> for Bash and
+        <code>%{…%}</code> for Zsh so readline and ZLE compute prompt widths accurately.
+        The Bash hook is idempotent across <code>source ~/.bashrc</code>, and the Zsh hook automatically
+        enables <code>setopt prompt_subst</code>.
+      </p>
+
+      <h2 id="config-path">Config File Precedence</h2>
+      <p>Rook resolves its TOML configuration file in this order:</p>
+      <ol style="color: var(--text-muted); padding-left: 1.3rem; margin-bottom: 1.25rem;">
+        <li><code>$ROOK_CONFIG</code></li>
+        <li><code>$STARSHIP_CONFIG</code> (if set)</li>
+        <li><code>$XDG_CONFIG_HOME/rook.toml</code></li>
+        <li><code>$HOME/.config/rook.toml</code></li>
+      </ol>
+      <p>
+        User configuration is overlaid key-by-key on top of shipped Starship v1.28.1 defaults.
+        Run <code>rook print-config --default</code> to inspect every default option.
+      </p>
+
+      <h2 id="top-level">Top-Level Keys</h2>
+      <div class="docs-table-wrap">
+        <table>
+          <thead>
+            <tr><th>Key</th><th>Default</th><th>Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>format</code></td><td><code>"$all"</code></td><td>Main prompt format string</td></tr>
+            <tr><td><code>right_format</code></td><td><code>""</code></td><td>Right prompt (<code>prompt --right</code>, Zsh <code>RPROMPT</code>, Fish right prompt)</td></tr>
+            <tr><td><code>continuation_prompt</code></td><td><code>"[∙](bright-black) "</code></td><td>Continuation prompt (<code>PS2</code> / <code>prompt --continuation</code>)</td></tr>
+            <tr><td><code>add_newline</code></td><td><code>true</code></td><td>Prepend a blank line before main and profile prompts</td></tr>
+            <tr><td><code>command_timeout</code></td><td><code>500</code></td><td>Timeout in milliseconds for tool version probes and custom commands</td></tr>
+            <tr><td><code>scan_timeout</code></td><td><code>30</code></td><td>Starship compatibility key (ms)</td></tr>
+            <tr><td><code>follow_symlinks</code></td><td><code>true</code></td><td>Starship compatibility key</td></tr>
+            <tr><td><code>palette</code></td><td><code>""</code></td><td>Active palette table name under <code>[palettes.&lt;name&gt;]</code></td></tr>
+            <tr><td><code>profiles</code></td><td><code>{}</code></td><td>Named format strings for <code>rook prompt --profile &lt;name&gt;</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="format-lang">Format String Language</h2>
+      <div class="docs-table-wrap">
+        <table>
+          <thead>
+            <tr><th>Syntax</th><th>Meaning</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>$var</code> / <code>${var}</code></td><td>Substitute module or variable output</td></tr>
+            <tr><td><code>$all</code></td><td>Expand to all active modules in Starship's default order (with <code>$blood</code> after <code>$bun</code>)</td></tr>
+            <tr><td><code>[text $var](style)</code></td><td>Styled group (nestable); expands any <code>$var</code> inside <code>(style)</code></td></tr>
+            <tr><td><code>($var)</code></td><td>Conditional group — omitted when every variable inside is empty</td></tr>
+            <tr><td><code>$combined</code></td><td><code>$a$b</code> shortcut inside conditional groups</td></tr>
+            <tr><td><code>$fill</code></td><td>Expand <code>[fill] symbol</code> to fill remaining terminal width</td></tr>
+            <tr><td><code>\$</code> <code>\[</code> <code>\]</code> <code>\(</code> <code>\)</code> <code>\\</code></td><td>Escaped literal characters</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="styles">Styles &amp; Palettes</h2>
+      <p>
+        Modifiers: <code>bold</code>, <code>dimmed</code>, <code>italic</code>, <code>underline</code>,
+        <code>blink</code>, <code>inverse</code>, <code>none</code>. Channels can be set with
+        <code>fg:&lt;color&gt;</code>, <code>bg:&lt;color&gt;</code>, bare colors (first = foreground,
+        second = background), or <code>green on blue</code> / <code>on blue</code>.
+      </p>
+      <div class="code-block">
+        <div class="code-block-header">
+          <span>~/.config/rook.toml — custom palette example</span>
+          <button class="copy-btn" data-copy="doc-palette">Copy</button>
+        </div>
+        <pre><code id="doc-palette">palette = "crimson"
+
+[palettes.crimson]
+blood = "#e53950"
+sage = "#78b89b"
+mist = "#b59ed6"
+
+[directory]
+style = "bold sage"
+
+[git_branch]
+style = "bold mist"
+
+[blood]
+style = "bold blood"</code></pre>
+      </div>
+
+      <h2 id="profiles">Profiles &amp; Claude Code Statusline</h2>
+      <p>
+        Define named prompt layouts under <code>[profiles]</code> and render them with
+        <code>rook prompt --profile &lt;name&gt;</code>. Rook also ships a built-in
+        <code>claude-code</code> statusline provider that reads Claude Code's stdin JSON.
+      </p>
+      <div class="code-block">
+        <div class="code-block-header">
+          <span>Profiles &amp; statusline</span>
+          <button class="copy-btn" data-copy="doc-profiles">Copy</button>
+        </div>
+        <pre><code id="doc-profiles">[profiles]
+minimal = "$directory$git_branch$character"
+claude-code = "$claude_model$git_branch$claude_context$claude_cost"</code></pre>
+      </div>
+
+      <h2 id="submodules">Custom Commands &amp; Environment Variables</h2>
+      <div class="code-block">
+        <div class="code-block-header">
+          <span>[env_var.*] and [custom.*] submodules</span>
+          <button class="copy-btn" data-copy="doc-custom">Copy</button>
+        </div>
+        <pre><code id="doc-custom">[env_var.DEPLOY_ENV]
+variable = "DEPLOY_ENV"
+format = '[$symbol$env_value]($style) '
+symbol = "env:"
+style = "bold red"
+
+[custom.blood_target]
+command = "echo release"
+when = true
+detect_files = ["package.blood"]
+format = '[$symbol($output )]($style)'
+symbol = "🩸 "
+style = "bold #e53950"</code></pre>
+      </div>
+
+      <h2 id="modules">112 Supported Modules</h2>
+      <p>
+        Filter or search all 112 modules below. Run <code>rook print-config --default &lt;module&gt;</code>
+        to view default options for any module.
+      </p>
+      <div class="module-controls">
+        <input id="module-search" class="module-search" type="search" placeholder="Search modules (e.g. blood, git, rust, kube)..." aria-label="Search modules" />
+        <span id="module-count" style="font-family: var(--font-mono); font-size: 0.78rem; color: var(--text-dim);"></span>
+      </div>
+      <div class="tabs" style="margin-bottom: 1rem;">
+        <button class="tab-btn active" data-modcat="all">All</button>
+        <button class="tab-btn" data-modcat="lang">Languages &amp; Tools (54)</button>
+        <button class="tab-btn" data-modcat="vcs">VCS &amp; Git</button>
+        <button class="tab-btn" data-modcat="cloud">Cloud &amp; Env</button>
+        <button class="tab-btn" data-modcat="sys">System &amp; Shell</button>
+        <button class="tab-btn" data-modcat="ai">Claude Code</button>
+        <button class="tab-btn" data-modcat="custom">Custom &amp; Env</button>
+      </div>
+      <div id="module-grid" class="module-grid"></div>
+
+      <h2 id="cli">CLI Reference</h2>
+      <div class="docs-table-wrap">
+        <table>
+          <thead>
+            <tr><th>Command</th><th>Description</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>rook prompt [flags]</code></td><td>Render prompt (default). Flags: <code>--right</code>, <code>--continuation</code>, <code>--profile</code>, <code>--status/-s</code>, <code>--cmd-duration/-d</code>, <code>--jobs/-j</code>, <code>--path/-p</code>, <code>--terminal-width/-w</code>, <code>--keymap/-k</code>, <code>--shell</code>, <code>--no-color</code></td></tr>
+            <tr><td><code>rook init &lt;shell&gt;</code></td><td>Emit shell integration hook for any of the 10 supported shells</td></tr>
+            <tr><td><code>rook module &lt;name&gt;</code></td><td>Render a single module (supports <code>--list</code> and prompt property flags)</td></tr>
+            <tr><td><code>rook print-config [--default] [key…]</code></td><td>Print active or Starship-identical default TOML</td></tr>
+            <tr><td><code>rook explain</code> / <code>timings</code></td><td>Inspect active modules with descriptions or microsecond timings</td></tr>
+            <tr><td><code>rook preset [name]</code></td><td>List (<code>--list</code>) or export (<code>-o FILE --force</code>) all 12 Starship presets</td></tr>
+            <tr><td><code>rook config [KEY [VALUE]]</code></td><td>Print config path or edit a key preserving comments via <code>toml</code> CST</td></tr>
+            <tr><td><code>rook toggle &lt;module&gt;</code></td><td>Toggle <code>[module].disabled</code> in place</td></tr>
+            <tr><td><code>rook statusline claude-code</code></td><td>Render Claude Code statusline from stdin JSON</td></tr>
+            <tr><td><code>rook completions &lt;shell&gt;</code></td><td>Emit shell completions (bash, zsh, fish, powershell, elvish, nushell)</td></tr>
+            <tr><td><code>rook session</code> / <code>time</code> / <code>bug-report</code></td><td>Random session key, Unix ms timestamp, and diagnostic report</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="env">Environment Variables</h2>
+      <div class="docs-table-wrap">
+        <table>
+          <thead>
+            <tr><th>Variable</th><th>Effect</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ROOK_CONFIG</code> / <code>STARSHIP_CONFIG</code></td><td>Override config TOML path</td></tr>
+            <tr><td><code>ROOK_SHELL</code> / <code>STARSHIP_SHELL</code></td><td>Shell name for non-printing escape wrapping</td></tr>
+            <tr><td><code>ROOK_STATUS</code>, <code>ROOK_DURATION</code>, <code>ROOK_JOBS</code></td><td>Set by shell hooks; overridable for testing</td></tr>
+            <tr><td><code>ROOK_VER_&lt;MODULE&gt;</code></td><td>Bypass version probing (e.g. <code>ROOK_VER_BLOOD=0.0.22</code>)</td></tr>
+            <tr><td><code>ROOK_CLAUDE_MODEL</code> / <code>_CONTEXT</code> / <code>_COST</code></td><td>Feed Claude Code modules directly</td></tr>
+            <tr><td><code>NO_COLOR</code> / <code>TERM=dumb</code></td><td>Disable ANSI color emission</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2 id="development">Pure Blood Architecture &amp; Verification</h2>
+      <p>
+        Every pure module compiles without I/O capabilities. The single host boundary is
+        <code>src/main.blood</code> (<code>std.sys.Host</code>), backed by vendored pure-Blood
+        <code>toml</code>, <code>git</code>, and <code>ansi</code> packages.
+      </p>
+      <div class="code-block">
+        <div class="code-block-header">
+          <span>Verification workflow</span>
+          <button class="copy-btn" data-copy="doc-dev">Copy</button>
+        </div>
+        <pre><code id="doc-dev">blood lint src                                    # 0 lint findings
+blood check src                                   # type + ownership + effect check
+blood test src                                    # unit + std.Tape property tests
+blood build rook.main --release -o ./target/rook  # release binary
+./tools/verify.sh                                 # full verification gate</code></pre>
+      </div>
+    </article>
+  </div>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong>rook</strong> · MIT License · Copyright © 2026 Raymond Thurman
+      </div>
+      <div class="footer-links">
+        <a href="index.html">Home</a>
+        <a href="https://github.com/raythurman2386/rook" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://blood-lang.org/" target="_blank" rel="noopener">Blood Lang</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
