@@ -70,6 +70,22 @@ priv fn fast_rust_version(ctx: Context) -> str needs { std.sys.Fs } {
     parse_version_output(text, false)
 }
 
+/// Blood fast path: honor $BLOOD_TOOLCHAIN or read the `~/.blood/default` symlink
+/// (e.g. `toolchains/v0.0.22`) without spawning a subprocess.
+priv fn fast_blood_version(ctx: Context) -> str needs { std.sys.Fs } {
+    if Context.get(ctx, "BLOOD_TOOLCHAIN") is .Some(tc) {
+        let v = parse_version_output(tc, false)
+        if !v.is_empty() { return v }
+    }
+    if ctx.home.is_empty() { return "" }
+    let link: Option<str> = (try std.sys.Fs.read_link("${ctx.home}/.blood/default")).ok()
+    if link is .Some(target) {
+        let v = parse_version_output(target, false)
+        if !v.is_empty() { return v }
+    }
+    ""
+}
+
 /// Probe `--version` for every detected, enabled tool module.
 pub fn gather_versions(ctx: Context, cfg: Config, det: Detection, needed: Vec<str>, mut facts: Map<str, str>) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } {
     let versions = Map.new<str, str>()
@@ -83,6 +99,13 @@ pub fn gather_versions(ctx: Context, cfg: Config, det: Detection, needed: Vec<st
             versions.insert(name.clone(), v)
             continue
         }
+        if name == "blood" {
+            let fast = fast_blood_version(ctx)
+            if !fast.is_empty() {
+                versions.insert(name.clone(), fast)
+                continue
+            }
+        }
         if name == "rust" {
             let fast = fast_rust_version(ctx)
             if !fast.is_empty() {
@@ -91,6 +114,9 @@ pub fn gather_versions(ctx: Context, cfg: Config, det: Detection, needed: Vec<st
             }
         }
         let cmds = tool_command(name)
+        if name == "blood" && !ctx.home.is_empty() {
+            cmds.push(["${ctx.home}/.blood/bin/blood", "--version"])
+        }
         for argv in cmds {
             if argv.is_empty() { continue }
             let (ok, out) = run_argv(argv, ctx.cwd, timeout_ms)
