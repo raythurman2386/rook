@@ -68,3 +68,12 @@ test "expand_all_token replaces only the $all token" {
     assert expand_all_token(r#"$all $character"#, r#"$directory"#) == r#"$directory $character"#
     assert expand_all_token(r#"$all_status"#, r#"$directory"#) == r#"$all_status"#
 }
+
+test "format resolves arbitrary style variables inside style spec" {
+    let vars = Map.new<str, str>()
+    vars.insert("read_only", "🔒")
+    vars.insert("read_only_style", "bold red")
+    let pal = Map.new<str, str>()
+    let colored = render_format(r#"[$read_only]($read_only_style)"#, vars, pal, true)
+    assert colored.0 == "\x1b[1;31m🔒\x1b[0m"
+}

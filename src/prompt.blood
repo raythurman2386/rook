@@ -91,17 +91,31 @@ pub fn expand_all_token(move fmt: str, replacement: str) -> str {
     out.to_str() ?? ""
 }
 
+/// Find the byte index of an unescaped exact `$fill` token (not `$fill_something`).
+priv fn find_fill_token(fmt: str) -> Option<u64> {
+    let i = 0u64
+    while i < fmt.len() {
+        let b = fmt.byte(i)
+        if b == 92u8 && i + 1u64 < fmt.len() {
+            i += 2u64
+            continue
+        }
+        if b == 36u8 && i + 5u64 <= fmt.len() && fmt[i..i + 5u64] == r#"$fill"# {
+            let after_idx = i + 5u64
+            if after_idx == fmt.len() { return .Some(i) }
+            let after = fmt.byte(after_idx)
+            let is_var = (after >= 97u8 && after <= 122u8) || (after >= 65u8 && after <= 90u8) || (after >= 48u8 && after <= 57u8) || after == 95u8
+            if !is_var { return .Some(i) }
+        }
+        i += 1u64
+    }
+    .None
+}
+
 /// Render a format string, expanding `$fill` to the remaining terminal width.
 pub fn render_with_fill(fmt: str, vars: Map<str, str>, palette: Map<str, str>, color: bool, ctx: Context, cfg: Config) -> str {
-    let idx = fmt.find(r#"$fill"#) ?? return render_format(fmt, vars, palette, color).0
-    // Ensure the token is exactly `$fill` (not `$fill_something`).
+    let idx = find_fill_token(fmt) ?? return render_format(fmt, vars, palette, color).0
     let after_idx = idx + 5u64
-    if after_idx < fmt.len() {
-        let after = fmt.byte(after_idx)
-        if (after >= 97u8 && after <= 122u8) || (after >= 65u8 && after <= 90u8) || (after >= 48u8 && after <= 57u8) || after == 95u8 {
-            return render_format(fmt, vars, palette, color).0
-        }
-    }
     let prefix_fmt = fmt[0u64..idx].clone()
     let suffix_fmt = fmt[after_idx..fmt.len()].clone()
     let prefix = render_format(prefix_fmt, vars, palette, color).0

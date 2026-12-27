@@ -14,13 +14,13 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("symbol", sym)
         vars.insert("status", if ctx.status == 0u8 { "" } else { "${ctx.status}" })
         vars.insert("int", "${ctx.status}")
-        vars.insert("hex_status", "${ctx.status}")
+        vars.insert("hex_status", to_hex_u8(ctx.status))
     } else if name == "directory" {
         directory_vars(mut vars, m, ctx, det)
     } else if name == "git_branch" {
         let raw = det.branch.clone() ?? ""
         let tlen = m.int("truncation_length", 9223372036854775807u64)
-        vars.insert("branch", truncate_end(raw, tlen, m.str("truncation_symbol", "…")))
+        vars.insert("branch", truncate_start(raw, tlen, m.str("truncation_symbol", "…")))
         vars.insert("remote_branch", "")
         vars.insert("symbol", m.str("symbol", module_default_symbol(name)))
     } else if name == "git_commit" {
@@ -68,7 +68,7 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("repo", ctx.fact("vcsh_repo"))
     } else if name == "fossil_branch" {
         let tlen = m.int("truncation_length", 9223372036854775807u64)
-        vars.insert("branch", truncate_end(ctx.fact("fossil_branch"), tlen, m.str("truncation_symbol", "…")))
+        vars.insert("branch", truncate_start(ctx.fact("fossil_branch"), tlen, m.str("truncation_symbol", "…")))
     } else if name == "fossil_metrics" {
         vars.insert("added", ctx.fact("fossil_added"))
         vars.insert("deleted", ctx.fact("fossil_deleted"))
@@ -81,13 +81,13 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("deleted_style", m.str("deleted_style", "bold red"))
     } else if name == "hg_branch" {
         let tlen = m.int("truncation_length", 9223372036854775807u64)
-        vars.insert("branch", truncate_end(ctx.fact("hg_branch"), tlen, m.str("truncation_symbol", "…")))
+        vars.insert("branch", truncate_start(ctx.fact("hg_branch"), tlen, m.str("truncation_symbol", "…")))
         vars.insert("topic", "")
     } else if name == "hg_state" {
         vars.insert("state", ctx.fact("hg_state"))
     } else if name == "pijul_channel" {
         let tlen = m.int("truncation_length", 9223372036854775807u64)
-        vars.insert("channel", truncate_end(ctx.fact("pijul_channel"), tlen, m.str("truncation_symbol", "…")))
+        vars.insert("channel", truncate_start(ctx.fact("pijul_channel"), tlen, m.str("truncation_symbol", "…")))
     } else if name == "jj_bookmark" {
         vars.insert("bookmark", ctx.fact("jj_bookmark"))
         vars.insert("remote", "")
@@ -125,7 +125,7 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("environment", Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? ctx.fact("pixi_environment"))
     } else if name == "meson" {
         let tlen = m.int("truncation_length", 4294967295u64)
-        vars.insert("project", truncate_end(ctx.fact("meson_project"), tlen, m.str("truncation_symbol", "…")))
+        vars.insert("project", truncate_start(ctx.fact("meson_project"), tlen, m.str("truncation_symbol", "…")))
     } else if name == "spack" {
         let tlen = m.int("truncation_length", 1u64)
         vars.insert("environment", truncate_env_path(ctx.fact("spack_environment"), tlen))
@@ -258,32 +258,43 @@ fn git_state_label(state: str, m: ModuleConfig) -> str {
     else { state.clone() }
 }
 
+priv fn to_hex_u8(n: u8) -> str {
+    let digits = "0123456789ABCDEF"
+    let hi = (n / 16u8).to_u64()
+    let lo = (n % 16u8).to_u64()
+    if hi == 0u64 { return digits[lo..lo + 1u64].clone() }
+    let out = digits[hi..hi + 1u64].clone()
+    out.push(digits[lo..lo + 1u64])
+    out
+}
+
 fn count_sub(sym: str, n: u64) -> str {
-    sym.replace("$${count}", "${n}")
+    sym.replace("$${count}", "${n}").replace(r#"\$"#, "$")
 }
 
 fn git_status_vars(mut vars: Map<str, str>, m: ModuleConfig, det: Detection) {
     let c = det.counts.clone() ?? GitCounts {}
-    let co = if c.conflicted > 0u64 { m.str("conflicted", "=") } else { "" }
-    let st = if c.staged > 0u64 { m.str("staged", "+") } else { "" }
-    let mo = if c.modified > 0u64 { m.str("modified", "!") } else { "" }
-    let de = if c.deleted > 0u64 { m.str("deleted", "✘") } else { "" }
-    let re = if c.renamed > 0u64 { m.str("renamed", "»") } else { "" }
-    let tc = if c.typechanged > 0u64 { m.str("typechanged", "") } else { "" }
-    let un = if c.untracked > 0u64 { m.str("untracked", "?") } else { "" }
-    let sa = if c.stashed > 0u64 { m.str("stashed", r#"\$"#) } else { "" }
+    let co = if c.conflicted > 0u64 { count_sub(m.str("conflicted", "="), c.conflicted) } else { "" }
+    let st = if c.staged > 0u64 { count_sub(m.str("staged", "+"), c.staged) } else { "" }
+    let mo = if c.modified > 0u64 { count_sub(m.str("modified", "!"), c.modified) } else { "" }
+    let de = if c.deleted > 0u64 { count_sub(m.str("deleted", "✘"), c.deleted) } else { "" }
+    let re = if c.renamed > 0u64 { count_sub(m.str("renamed", "»"), c.renamed) } else { "" }
+    let tc = if c.typechanged > 0u64 { count_sub(m.str("typechanged", ""), c.typechanged) } else { "" }
+    let un = if c.untracked > 0u64 { count_sub(m.str("untracked", "?"), c.untracked) } else { "" }
+    let sa = if c.stashed > 0u64 { count_sub(m.str("stashed", "$"), c.stashed) } else { "" }
     let ahead = if c.ahead > 0u64 { count_sub(m.str("ahead", "⇡"), c.ahead) } else { "" }
     let behind = if c.behind > 0u64 { count_sub(m.str("behind", "⇣"), c.behind) } else { "" }
+    let div = m.str("diverged", "⇕")
+        .replace("$${ahead_count}", "${c.ahead}")
+        .replace("$${behind_count}", "${c.behind}")
     let ab = if c.ahead > 0u64 && c.behind > 0u64 {
-        m.str("diverged", "⇕")
+        div.clone()
     } else if c.ahead > 0u64 {
         ahead.clone()
     } else if c.behind > 0u64 {
         behind.clone()
-    } else if c.ahead == 0u64 && c.behind == 0u64 {
-        m.str("up_to_date", "")
     } else {
-        ""
+        m.str("up_to_date", "")
     }
     vars.insert("conflicted", co.clone())
     vars.insert("staged", st.clone())
@@ -295,7 +306,7 @@ fn git_status_vars(mut vars: Map<str, str>, m: ModuleConfig, det: Detection) {
     vars.insert("stashed", sa.clone())
     vars.insert("ahead", ahead)
     vars.insert("behind", behind)
-    vars.insert("diverged", m.str("diverged", "⇕"))
+    vars.insert("diverged", div)
     let all = ""
     all.push(co); all.push(st); all.push(mo); all.push(de); all.push(re); all.push(tc); all.push(un); all.push(sa)
     vars.insert("all_status", all)

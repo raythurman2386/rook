@@ -38,6 +38,7 @@ priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
             0
         }
         CliCommand.Help => {
+            let _ = write_str("Rook v$VERSION — a Starship-compatible cross-shell prompt written in pure Blood.\n")
             let _ = write_str(HELP_TEXT)
             0
         }
@@ -68,7 +69,7 @@ priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
                 }
             }
         }
-        CliCommand.Module { name, list, path } => {
+        CliCommand.Module { name, list, path: _, props } => {
             if list {
                 let _ = write_line("Supported modules list")
                 let _ = write_line("----------------------")
@@ -79,11 +80,18 @@ priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
                 warn_err("rook: module name required (or --list)")
                 return 2
             }
-            let ctx = build_context(.None, .None, .None, path, .None, .None, false)
-            let cfg = load_config(env_map(), .None)
+            let pcmd = parse_props(move props)
+            let (ctx0, cfg) = match move pcmd {
+                CliCommand.Prompt { status, duration_ms, jobs, path: p, shell, keymap, terminal_width, no_color, .. } => {
+                    let c0 = build_context(status, duration_ms, jobs, p, shell, terminal_width, no_color)
+                    c0.keymap = keymap
+                    (c0, load_config(env_map(), .None))
+                }
+                _ => (build_context(.None, .None, .None, .None, .None, .None, false), load_config(env_map(), .None)),
+            }
             let needed: Vec<str> = [name.clone()]
-            let (c2, cfg2, det, _color) = complete_context(ctx, move cfg, "", needed, .None, false)
-            let _ = write_str(module_segment(name, c2, cfg2, det, true))
+            let (c2, cfg2, det, color) = complete_context(ctx0, move cfg, "", needed, .None, false)
+            let _ = write_str(module_segment(name, c2, cfg2, det, color))
             0
         }
         CliCommand.PrintConfig { default_only, keys } => {
@@ -104,8 +112,6 @@ priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
 }
 
 priv const HELP_TEXT: str = r##"
-Rook v0.2.0 — a Starship-compatible cross-shell prompt written in pure Blood.
-
 Usage: rook <command> [options]
 
 Commands:
@@ -198,22 +204,34 @@ priv fn complete_context(
     c.hostname = c.facts.get_cloned("hostname") ?? (Context.get(ctx, "HOSTNAME") ?? "")
     c.localip = c.facts.get_cloned("localip") ?? ""
     c.username = c.facts.get_cloned("username") ?? (Context.get(ctx, "USER") ?? "")
-    if right { c.right = true }
     c.right = right || c.right
 
-    let tm = Config.module(cfg, "time")
-    let use_12hr = tm.bool("use_12hr", false)
-    let t = std.sys.Clock.wall()
-    let local_dt = try { std.time.local(t)? } catch { std.sys.IoError { .. } => std.time.utc(t) }
-    if use_12hr {
-        c.clock_text = format_clock_12h(c.now_ms)
-    } else {
-        let tf = normalize_time_format(tm.str("time_format", "%T"))
-        c.clock_text = std.time.format_civil(local_dt, tf)
+    if need_module(cfg, needed, "time") {
+        let tm = Config.module(cfg, "time")
+        let use_12hr = tm.bool("use_12hr", false)
+        let t = std.sys.Clock.wall()
+        let local_dt = try { std.time.local(t)? } catch { std.sys.IoError { .. } => std.time.utc(t) }
+        if use_12hr {
+            let hms = std.time.format_civil(local_dt, "%H:%M:%S")
+            c.clock_text = format_hms_12h(hms)
+        } else {
+            let tf = normalize_time_format(tm.str("time_format", "%T"))
+            c.clock_text = std.time.format_civil(local_dt, tf)
+        }
     }
     let term = c.env.get("TERM") ?? ""
     let color = !c.no_color && c.env.get("NO_COLOR").is_none() && term != "dumb"
     (c, cfg, det, color)
+}
+
+priv fn format_hms_12h(hms: str) -> str {
+    if hms.len() < 8u64 { return hms.clone() }
+    let h24 = (try std.num.parse_u64(hms[0u64..2u64])).ok() ?? 0u64
+    let rest = hms[2u64..hms.len()].clone()
+    let h = h24 % 12u64
+    let h12 = if h == 0u64 { 12u64 } else { h }
+    let ampm = if h24 < 12u64 { "AM" } else { "PM" }
+    "${h12}$rest $ampm"
 }
 
 priv fn format_mentions_git_status(cfg: Config, profile: str, right: bool) -> bool {
@@ -248,14 +266,22 @@ priv fn load_raw_config(env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs }
     }
 }
 
-priv fn load_config(env: std.sys.EnvMap, extra_overlay: Option<str>) -> Config needs { std.sys.Fs } {
+priv fn load_config(env: std.sys.EnvMap, extra_overlay: Option<str>) -> Config needs { std.sys.Fs, std.sys.Stdio } {
     let cfg = parse_config("", "<default>") ?? fallback_config()
     if load_raw_config(env) is .Some(text) {
         let path = config_path(env)
-        cfg = overlay_config(move cfg, text, path) ?? fallback_config()
+        let merged: Result<Config, toml.Error> = try overlay_config(cfg.clone(), text, path.clone())
+        match merged {
+            .Ok(c) => cfg = c,
+            .Err(e) => warn_err("rook: failed to parse config '$path': $e"),
+        }
     }
     if extra_overlay is .Some(extra) {
-        cfg = overlay_config(move cfg, extra, "<cli>") ?? fallback_config()
+        let merged2: Result<Config, toml.Error> = try overlay_config(cfg.clone(), extra, "<cli>")
+        match merged2 {
+            .Ok(c) => cfg = c,
+            .Err(e) => warn_err("rook: failed to parse config overlay: $e"),
+        }
     }
     cfg
 }
@@ -326,7 +352,7 @@ priv fn build_context(
 // explain / timings / statusline
 // ---------------------------------------------------------------------------
 
-priv fn gather_prompt_state(move props: Vec<str>) -> (Context, Config, Detection, bool, str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn gather_prompt_state(move props: Vec<str>) -> (Context, Config, Detection, bool, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
     let cmd = parse_props(move props)
     match move cmd {
         CliCommand.Prompt { right, continuation: _, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color } => {
@@ -565,7 +591,13 @@ priv fn config_command(key: str, value: str) -> u8 needs { std.sys.Fs, std.sys.S
     } else {
         toml_string_literal(value)
     }
-    let current = load_raw_config(env) ?? DEFAULT_CONFIG.clone()
+    let exists: bool = (try std.sys.Fs.exists(path)).ok() ?? false
+    let raw_opt = load_raw_config(env)
+    if exists && raw_opt is .None {
+        warn_err("rook: could not read existing config '$path'; refusing to overwrite")
+        return 1
+    }
+    let current = raw_opt ?? DEFAULT_CONFIG.clone()
     let updated: Result<str, toml.EditError> = try toml.set_value(current, key, raw)
     match updated {
         .Ok(next) => write_config_file(path, next),
@@ -598,14 +630,21 @@ priv fn toggle_command(name: str, value: str) -> u8 needs { std.sys.Fs, std.sys.
         return 2
     }
     let env = env_map()
+    let path = config_path(env)
     let cfg = load_config(env, .None)
     let key = if value == "disabled" { "$name.disabled" } else { "$name.$value" }
     let cur = Config.module(cfg, name).bool("disabled", false)
     let next_val = if value == "disabled" { if cur { "false" } else { "true" } } else { "true" }
-    let current = load_raw_config(env) ?? DEFAULT_CONFIG.clone()
+    let exists: bool = (try std.sys.Fs.exists(path)).ok() ?? false
+    let raw_opt = load_raw_config(env)
+    if exists && raw_opt is .None {
+        warn_err("rook: could not read existing config '$path'; refusing to overwrite")
+        return 1
+    }
+    let current = raw_opt ?? DEFAULT_CONFIG.clone()
     let updated: Result<str, toml.EditError> = try toml.set_value(current, key, next_val)
     match updated {
-        .Ok(next) => write_config_file(config_path(env), next),
+        .Ok(next) => write_config_file(path, next),
         .Err(e) => {
             warn_err("rook: toggle failed: $e")
             1

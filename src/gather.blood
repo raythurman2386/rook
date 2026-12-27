@@ -87,7 +87,7 @@ pub fn gather_versions(ctx: Context, cfg: Config, det: Detection, needed: Vec<st
             let fast = fast_rust_version(ctx)
             if !fast.is_empty() {
                 versions.insert(name.clone(), fast)
-                break
+                continue
             }
         }
         let cmds = tool_command(name)
@@ -116,13 +116,17 @@ pub fn gather_versions(ctx: Context, cfg: Config, det: Detection, needed: Vec<st
     versions
 }
 
+priv fn need_module(cfg: Config, needed: Vec<str>, name: str) -> bool {
+    needed.contains(name) && !module_disabled(cfg, name)
+}
+
 /// Gather all non-version facts used by special modules.
 pub fn gather_facts(ctx: Context, cfg: Config, det: Detection, mut versions: Map<str, str>, needed: Vec<str>) -> Map<str, str> needs { std.sys.Fs, std.sys.Process } {
     let facts = Map.new<str, str>()
-    gather_identity(ctx, mut facts)
-    gather_os(ctx, mut facts)
-    gather_manifests(ctx, cfg, det, mut facts)
-    gather_cloud(ctx, mut facts)
+    gather_identity(ctx, cfg, needed, mut facts)
+    if need_module(cfg, needed, "os") { gather_os(ctx, mut facts) }
+    gather_manifests(ctx, cfg, det, needed, mut facts)
+    gather_cloud(ctx, cfg, needed, mut facts)
     gather_vcs(ctx, det, needed, mut facts)
     gather_system(ctx, cfg, det, needed, mut facts)
     gather_custom(ctx, cfg, det, needed, mut facts)
@@ -131,13 +135,17 @@ pub fn gather_facts(ctx: Context, cfg: Config, det: Detection, mut versions: Map
     facts
 }
 
-fn gather_identity(ctx: Context, mut facts: Map<str, str>) needs { std.sys.Fs } {
-    let host = Context.get(ctx, "HOSTNAME") ?? ""
-    let h = if host.is_empty() { trim_nl(read_quiet("/proc/sys/kernel/hostname")) } else { host }
-    let h2 = if h.is_empty() { trim_nl(read_quiet("/etc/hostname")) } else { h }
-    if !h2.is_empty() { facts.insert("hostname", h2) }
-    let user = Context.get(ctx, "USER") ?? Context.get(ctx, "LOGNAME") ?? ""
-    if !user.is_empty() { facts.insert("username", user) }
+fn gather_identity(ctx: Context, cfg: Config, needed: Vec<str>, mut facts: Map<str, str>) needs { std.sys.Fs } {
+    if need_module(cfg, needed, "hostname") || need_module(cfg, needed, "container") {
+        let host = Context.get(ctx, "HOSTNAME") ?? ""
+        let h = if host.is_empty() { trim_nl(read_quiet("/proc/sys/kernel/hostname")) } else { host }
+        let h2 = if h.is_empty() { trim_nl(read_quiet("/etc/hostname")) } else { h }
+        if !h2.is_empty() { facts.insert("hostname", h2) }
+    }
+    if need_module(cfg, needed, "username") {
+        let user = Context.get(ctx, "USER") ?? Context.get(ctx, "LOGNAME") ?? ""
+        if !user.is_empty() { facts.insert("username", user) }
+    }
 }
 
 fn gather_os(ctx: Context, mut facts: Map<str, str>) needs { std.sys.Fs } {
@@ -150,23 +158,25 @@ fn gather_os(ctx: Context, mut facts: Map<str, str>) needs { std.sys.Fs } {
     }
 }
 
-fn gather_manifests(ctx: Context, cfg: Config, det: Detection, mut facts: Map<str, str>) needs { std.sys.Fs } {
+fn gather_manifests(ctx: Context, cfg: Config, det: Detection, needed: Vec<str>, mut facts: Map<str, str>) needs { std.sys.Fs } {
     // package: first manifest with a version in the current directory.
-    let manifests: Vec<str> = ["Cargo.toml", "package.json", "pyproject.toml", "composer.json", "mix.exs", "pubspec.yaml", "Project.toml"]
-    let pkg = ""
-    for mf in manifests {
-        let hit = contains_file(det.files, mf)
-        if !hit { continue }
-        let text = read_quiet("${ctx.cwd}/$mf")
-        let v = parse_manifest_version(mf, text)
-        if !v.is_empty() {
-            pkg = v
-            break
+    if need_module(cfg, needed, "package") {
+        let manifests: Vec<str> = ["Cargo.toml", "package.json", "pyproject.toml", "composer.json", "mix.exs", "pubspec.yaml", "Project.toml"]
+        let pkg = ""
+        for mf in manifests {
+            let hit = contains_file(det.files, mf)
+            if !hit { continue }
+            let text = read_quiet("${ctx.cwd}/$mf")
+            let v = parse_manifest_version(mf, text)
+            if !v.is_empty() {
+                pkg = v
+                break
+            }
         }
+        if !pkg.is_empty() { facts.insert("package_version", pkg) }
     }
-    if !pkg.is_empty() { facts.insert("package_version", pkg) }
 
-    if contains_file(det.files, "Pulumi.yaml") || contains_file(det.files, "Pulumi.yml") {
+    if need_module(cfg, needed, "pulumi") && (contains_file(det.files, "Pulumi.yaml") || contains_file(det.files, "Pulumi.yml")) {
         let file = if contains_file(det.files, "Pulumi.yaml") { "Pulumi.yaml" } else { "Pulumi.yml" }
         let name = parse_pulumi_name(read_quiet("${ctx.cwd}/$file"))
         if !name.is_empty() {
@@ -177,162 +187,183 @@ fn gather_manifests(ctx: Context, cfg: Config, det: Detection, mut facts: Map<st
             facts.insert("pulumi_stack", "")
         }
     }
-    if !(Context.get(ctx, "MESON_DEVENV") ?? "").is_empty() {
+    if need_module(cfg, needed, "meson") && !(Context.get(ctx, "MESON_DEVENV") ?? "").is_empty() {
         let mp = Context.get(ctx, "MESON_PROJECT_NAME") ?? ""
         if !mp.is_empty() { facts.insert("meson_project", mp) }
     }
-    if tool_detected_with_config("terraform", cfg, det, ctx) {
+    if need_module(cfg, needed, "terraform") && tool_detected_with_config("terraform", cfg, det, ctx) {
         let env_file = "${ctx.cwd}/.terraform/environment"
         let ws = trim_nl(read_quiet(env_file))
         if !ws.is_empty() { facts.insert("terraform_workspace", ws) }
         else { facts.insert("terraform_workspace", "default") }
     }
-    let _ = cfg
 }
 
-fn gather_cloud(ctx: Context, mut facts: Map<str, str>) needs { std.sys.Fs } {
+fn gather_cloud(ctx: Context, cfg: Config, needed: Vec<str>, mut facts: Map<str, str>) needs { std.sys.Fs } {
     // ----- kubernetes -----
-    let kube_path = Context.get(ctx, "KUBECONFIG") ?? ""
-    let kube_file = ""
-    if !kube_path.is_empty() {
-        for part in kube_path.split(":") {
-            let p = part.trim().clone()
-            if !p.is_empty() { kube_file = p; break }
+    if need_module(cfg, needed, "kubernetes") {
+        let kube_path = Context.get(ctx, "KUBECONFIG") ?? ""
+        let kube_file = ""
+        if !kube_path.is_empty() {
+            for part in kube_path.split(":") {
+                let p = part.trim().clone()
+                if !p.is_empty() { kube_file = p; break }
+            }
+        }
+        if kube_file.is_empty() { kube_file = home_join(ctx.home, ".kube/config") }
+        let kube_text = if kube_file.is_empty() { "" } else { read_quiet(kube_file) }
+        if !kube_text.is_empty() {
+            let (kctx, kns, kcluster, kuser) = parse_kubeconfig(kube_text)
+            if !kctx.is_empty() { facts.insert("kube_context", kctx) }
+            if !kns.is_empty() { facts.insert("kube_namespace", kns) }
+            if !kcluster.is_empty() { facts.insert("kube_cluster", kcluster) }
+            if !kuser.is_empty() { facts.insert("kube_user", kuser) }
         }
     }
-    if kube_file.is_empty() { kube_file = home_join(ctx.home, ".kube/config") }
-    let kube_text = if kube_file.is_empty() { "" } else { read_quiet(kube_file) }
-    if !kube_text.is_empty() {
-        let (kctx, kns, kcluster, kuser) = parse_kubeconfig(kube_text)
-        if !kctx.is_empty() { facts.insert("kube_context", kctx) }
-        if !kns.is_empty() { facts.insert("kube_namespace", kns) }
-        if !kcluster.is_empty() { facts.insert("kube_cluster", kcluster) }
-        if !kuser.is_empty() { facts.insert("kube_user", kuser) }
-    }
     // ----- nats -----
-    let nats = Context.get(ctx, "NATS_CONTEXT") ?? ""
-    if nats.is_empty() {
-        let dir = home_join(ctx.home, ".config/nats/context")
-        if !dir.is_empty() {
-            let entries: Option<Vec<std.sys.DirEntry>> = (try std.sys.Fs.list(dir)).ok()
-            if entries is .Some(list) {
-                for e in move list {
-                    if e.name.ends_with(".json") {
-                        nats = e.name[0u64..e.name.len() - 5u64].clone()
-                        break
+    if need_module(cfg, needed, "nats") {
+        let nats = Context.get(ctx, "NATS_CONTEXT") ?? ""
+        if nats.is_empty() {
+            let dir = home_join(ctx.home, ".config/nats/context")
+            if !dir.is_empty() {
+                let entries: Option<Vec<std.sys.DirEntry>> = (try std.sys.Fs.list(dir)).ok()
+                if entries is .Some(list) {
+                    for e in move list {
+                        if e.name.ends_with(".json") {
+                            nats = e.name[0u64..e.name.len() - 5u64].clone()
+                            break
+                        }
                     }
                 }
             }
         }
+        if !nats.is_empty() { facts.insert("nats_name", nats) }
     }
-    if !nats.is_empty() { facts.insert("nats_name", nats) }
 
     // ----- docker context -----
-    let dctx = Context.get(ctx, "DOCKER_CONTEXT") ?? ""
-    if dctx.is_empty() { dctx = Context.get(ctx, "DOCKER_HOST") ?? "" }
-    if dctx.is_empty() { dctx = Context.get(ctx, "DOCKER_MACHINE_NAME") ?? "" }
-    if dctx.is_empty() {
-        let cfg_text = read_quiet(home_join(ctx.home, ".docker/config.json"))
-        if !cfg_text.is_empty() { dctx = find_json_string(cfg_text, "currentContext") }
+    if need_module(cfg, needed, "docker_context") {
+        let dctx = Context.get(ctx, "DOCKER_CONTEXT") ?? ""
+        if dctx.is_empty() { dctx = Context.get(ctx, "DOCKER_HOST") ?? "" }
+        if dctx.is_empty() { dctx = Context.get(ctx, "DOCKER_MACHINE_NAME") ?? "" }
+        if dctx.is_empty() {
+            let cfg_text = read_quiet(home_join(ctx.home, ".docker/config.json"))
+            if !cfg_text.is_empty() { dctx = find_json_string(cfg_text, "currentContext") }
+        }
+        if dctx == "default" || dctx == "desktop-linux" { dctx = "" }
+        if !dctx.is_empty() { facts.insert("docker_context", dctx) }
     }
-    if dctx == "default" || dctx == "desktop-linux" { dctx = "" }
-    if !dctx.is_empty() { facts.insert("docker_context", dctx) }
 
     // ----- aws -----
-    let aws_profile = Context.get(ctx, "AWS_PROFILE") ?? ""
-    if aws_profile.is_empty() { aws_profile = Context.get(ctx, "AWS_VAULT") ?? "" }
-    let aws_region = Context.get(ctx, "AWS_REGION") ?? ""
-    if aws_region.is_empty() { aws_region = Context.get(ctx, "AWS_DEFAULT_REGION") ?? "" }
-    let aws_cfg = read_quiet(home_join(ctx.home, ".aws/config"))
-    if aws_region.is_empty() && !aws_cfg.is_empty() {
-        aws_region = parse_aws_region(aws_cfg, aws_profile)
+    if need_module(cfg, needed, "aws") {
+        let aws_profile = Context.get(ctx, "AWS_PROFILE") ?? ""
+        if aws_profile.is_empty() { aws_profile = Context.get(ctx, "AWS_VAULT") ?? "" }
+        let aws_region = Context.get(ctx, "AWS_REGION") ?? ""
+        if aws_region.is_empty() { aws_region = Context.get(ctx, "AWS_DEFAULT_REGION") ?? "" }
+        let aws_cfg = read_quiet(home_join(ctx.home, ".aws/config"))
+        if aws_region.is_empty() && !aws_cfg.is_empty() {
+            aws_region = parse_aws_region(aws_cfg, aws_profile)
+        }
+        if !aws_profile.is_empty() { facts.insert("aws_profile", aws_profile) }
+        if !aws_region.is_empty() { facts.insert("aws_region", aws_region) }
+        if ctx.env.get("AWS_CREDENTIAL_EXPIRATION") is .Some(v) { facts.insert("aws_duration", v) }
     }
-    if !aws_profile.is_empty() { facts.insert("aws_profile", aws_profile) }
-    if !aws_region.is_empty() { facts.insert("aws_region", aws_region) }
-    if ctx.env.get("AWS_CREDENTIAL_EXPIRATION") is .Some(v) { facts.insert("aws_duration", v) }
 
     // ----- gcloud -----
-    let gbase = Context.get(ctx, "CLOUDSDK_CONFIG") ?? ""
-    if gbase.is_empty() { gbase = home_join(ctx.home, ".config/gcloud") }
-    let gcloud_active = Context.get(ctx, "CLOUDSDK_ACTIVE_CONFIG_NAME") ?? ""
-    if gcloud_active.is_empty() && !gbase.is_empty() {
-        gcloud_active = trim_nl(read_quiet("$gbase/active_config"))
-    }
-    let gfile = if gcloud_active.is_empty() || gbase.is_empty() {
-        ""
-    } else {
-        "$gbase/configurations/config_$gcloud_active"
-    }
-    let gtext = if gfile.is_empty() { "" } else { read_quiet(gfile) }
-    let g_account = Context.get(ctx, "CLOUDSDK_CORE_ACCOUNT") ?? ""
-    if g_account.is_empty() { g_account = find_ini_in_section(gtext, "core", "account") }
-    let g_project = Context.get(ctx, "CLOUDSDK_CORE_PROJECT") ?? ""
-    if g_project.is_empty() { g_project = Context.get(ctx, "GOOGLE_CLOUD_PROJECT") ?? "" }
-    if g_project.is_empty() { g_project = find_ini_in_section(gtext, "core", "project") }
-    let g_region = Context.get(ctx, "CLOUDSDK_COMPUTE_REGION") ?? ""
-    if g_region.is_empty() { g_region = Context.get(ctx, "CLOUDSDK_CORE_REGION") ?? "" }
-    if g_region.is_empty() { g_region = find_ini_in_section(gtext, "compute", "region") }
-    if !g_account.is_empty() {
-        let at = g_account.find("@") ?? 0u64
-        if at > 0u64 && at < g_account.len() {
-            facts.insert("gcloud_domain", g_account[at + 1u64..g_account.len()].clone())
-            facts.insert("gcloud_account", g_account[0u64..at].clone())
-        } else {
-            facts.insert("gcloud_account", g_account)
+    if need_module(cfg, needed, "gcloud") {
+        let gbase = Context.get(ctx, "CLOUDSDK_CONFIG") ?? ""
+        if gbase.is_empty() { gbase = home_join(ctx.home, ".config/gcloud") }
+        let gcloud_active = Context.get(ctx, "CLOUDSDK_ACTIVE_CONFIG_NAME") ?? ""
+        if gcloud_active.is_empty() && !gbase.is_empty() {
+            gcloud_active = trim_nl(read_quiet("$gbase/active_config"))
         }
+        let gfile = if gcloud_active.is_empty() || gbase.is_empty() {
+            ""
+        } else {
+            "$gbase/configurations/config_$gcloud_active"
+        }
+        let gtext = if gfile.is_empty() { "" } else { read_quiet(gfile) }
+        let g_account = Context.get(ctx, "CLOUDSDK_CORE_ACCOUNT") ?? ""
+        if g_account.is_empty() { g_account = find_ini_in_section(gtext, "core", "account") }
+        let g_project = Context.get(ctx, "CLOUDSDK_CORE_PROJECT") ?? ""
+        if g_project.is_empty() { g_project = Context.get(ctx, "GOOGLE_CLOUD_PROJECT") ?? "" }
+        if g_project.is_empty() { g_project = find_ini_in_section(gtext, "core", "project") }
+        let g_region = Context.get(ctx, "CLOUDSDK_COMPUTE_REGION") ?? ""
+        if g_region.is_empty() { g_region = Context.get(ctx, "CLOUDSDK_CORE_REGION") ?? "" }
+        if g_region.is_empty() { g_region = find_ini_in_section(gtext, "compute", "region") }
+        if !g_account.is_empty() {
+            let at = g_account.find("@") ?? 0u64
+            if at > 0u64 && at < g_account.len() {
+                facts.insert("gcloud_domain", g_account[at + 1u64..g_account.len()].clone())
+                facts.insert("gcloud_account", g_account[0u64..at].clone())
+            } else {
+                facts.insert("gcloud_account", g_account)
+            }
+        }
+        if !g_project.is_empty() { facts.insert("gcloud_project", g_project) }
+        if !g_region.is_empty() { facts.insert("gcloud_region", g_region) }
+        if !gcloud_active.is_empty() { facts.insert("gcloud_active", gcloud_active) }
     }
-    if !g_project.is_empty() { facts.insert("gcloud_project", g_project) }
-    if !g_region.is_empty() { facts.insert("gcloud_region", g_region) }
-    if !gcloud_active.is_empty() { facts.insert("gcloud_active", gcloud_active) }
 
     // ----- openstack -----
-    if Context.get(ctx, "OS_CLOUD") is .Some(v) && !v.is_empty() { facts.insert("openstack_cloud", v) }
-    if Context.get(ctx, "OS_PROJECT_NAME") is .Some(v) && !v.is_empty() { facts.insert("openstack_project", v) }
-    if Context.get(ctx, "OS_REGION_NAME") is .Some(v) && !v.is_empty() { facts.insert("openstack_region", v) }
+    if need_module(cfg, needed, "openstack") {
+        if Context.get(ctx, "OS_CLOUD") is .Some(v) && !v.is_empty() { facts.insert("openstack_cloud", v) }
+        if Context.get(ctx, "OS_PROJECT_NAME") is .Some(v) && !v.is_empty() { facts.insert("openstack_project", v) }
+        if Context.get(ctx, "OS_REGION_NAME") is .Some(v) && !v.is_empty() { facts.insert("openstack_region", v) }
+    }
 
     // ----- azure -----
-    let azure_sub = Context.get(ctx, "AZURE_SUBSCRIPTION_NAME") ?? ""
-    if azure_sub.is_empty() {
-        let adir = Context.get(ctx, "AZURE_CONFIG_DIR") ?? ""
-        if adir.is_empty() { adir = home_join(ctx.home, ".azure") }
-        let az = if adir.is_empty() { "" } else { read_quiet("$adir/azureProfile.json") }
-        if !az.is_empty() { azure_sub = parse_azure_subscription(az) }
+    if need_module(cfg, needed, "azure") {
+        let azure_sub = Context.get(ctx, "AZURE_SUBSCRIPTION_NAME") ?? ""
+        if azure_sub.is_empty() {
+            let adir = Context.get(ctx, "AZURE_CONFIG_DIR") ?? ""
+            if adir.is_empty() { adir = home_join(ctx.home, ".azure") }
+            let az = if adir.is_empty() { "" } else { read_quiet("$adir/azureProfile.json") }
+            if !az.is_empty() { azure_sub = parse_azure_subscription(az) }
+        }
+        if !azure_sub.is_empty() { facts.insert("azure_subscription", azure_sub) }
+        if Context.get(ctx, "AZURE_USERNAME") is .Some(v) && !v.is_empty() { facts.insert("azure_username", v) }
     }
-    if !azure_sub.is_empty() { facts.insert("azure_subscription", azure_sub) }
-    if Context.get(ctx, "AZURE_USERNAME") is .Some(v) && !v.is_empty() { facts.insert("azure_username", v) }
 
     // ----- scaleway -----
-    let scw_path = Context.get(ctx, "SCW_CONFIG_PATH") ?? ""
-    if scw_path.is_empty() {
-        let xdg = Context.get(ctx, "XDG_CONFIG_HOME") ?? ""
-        if !xdg.is_empty() {
-            scw_path = "$xdg/scw/config.yaml"
-        } else {
-            scw_path = home_join(ctx.home, ".config/scw/config.yaml")
+    if need_module(cfg, needed, "scaleway") {
+        let scw_path = Context.get(ctx, "SCW_CONFIG_PATH") ?? ""
+        if scw_path.is_empty() {
+            let xdg = Context.get(ctx, "XDG_CONFIG_HOME") ?? ""
+            if !xdg.is_empty() {
+                scw_path = "$xdg/scw/config.yaml"
+            } else {
+                scw_path = home_join(ctx.home, ".config/scw/config.yaml")
+            }
         }
-    }
-    let scw_text = if scw_path.is_empty() { "" } else { read_quiet(scw_path) }
-    let scw_text2 = if scw_text.is_empty() && !scw_path.is_empty() { read_quiet(scw_path.replace(".yaml", ".yml")) } else { scw_text }
-    let scw_profile = find_ini_string(scw_text2, "active_profile")
-    let scw_key = Context.get(ctx, "SCW_ACCESS_KEY") ?? ""
-    let scw_secret = Context.get(ctx, "SCW_SECRET_KEY") ?? ""
-    let cfg_key = if scw_profile.is_empty() { "" } else { parse_scw_value(scw_text2, scw_profile, "access_key") }
-    let cfg_secret = if scw_profile.is_empty() { "" } else { parse_scw_value(scw_text2, scw_profile, "secret_key") }
-    let has_keys = (!scw_key.is_empty() && !scw_secret.is_empty()) || (!cfg_key.is_empty() && !cfg_secret.is_empty())
-    if has_keys {
-        facts.insert("scaleway_ready", "1")
-        facts.insert("scaleway_profile", scw_profile.clone())
-        facts.insert("scaleway_zone", Context.get(ctx, "SCW_DEFAULT_ZONE") ?? find_ini_string(scw_text2, "default_zone"))
-        facts.insert("scaleway_region", Context.get(ctx, "SCW_DEFAULT_REGION") ?? find_ini_string(scw_text2, "default_region"))
+        let scw_text = if scw_path.is_empty() { "" } else { read_quiet(scw_path) }
+        let scw_text2 = if scw_text.is_empty() && !scw_path.is_empty() { read_quiet(scw_path.replace(".yaml", ".yml")) } else { scw_text }
+        let scw_profile = find_ini_string(scw_text2, "active_profile")
+        let scw_key = Context.get(ctx, "SCW_ACCESS_KEY") ?? ""
+        let scw_secret = Context.get(ctx, "SCW_SECRET_KEY") ?? ""
+        let cfg_key = if scw_profile.is_empty() { "" } else { parse_scw_value(scw_text2, scw_profile, "access_key") }
+        let cfg_secret = if scw_profile.is_empty() { "" } else { parse_scw_value(scw_text2, scw_profile, "secret_key") }
+        let has_keys = (!scw_key.is_empty() && !scw_secret.is_empty()) || (!cfg_key.is_empty() && !cfg_secret.is_empty())
+        if has_keys {
+            facts.insert("scaleway_ready", "1")
+            facts.insert("scaleway_profile", scw_profile.clone())
+            facts.insert("scaleway_zone", Context.get(ctx, "SCW_DEFAULT_ZONE") ?? find_ini_string(scw_text2, "default_zone"))
+            facts.insert("scaleway_region", Context.get(ctx, "SCW_DEFAULT_REGION") ?? find_ini_string(scw_text2, "default_region"))
+        }
     }
 
     // ----- guix / spack / vcsh -----
-    if Context.get(ctx, "GUIX_ENVIRONMENT") is .Some(v) && !v.is_empty() { facts.insert("guix_shell", v) }
-    let spack_env = Context.get(ctx, "SPACK_ENV") ?? ""
-    if spack_env.is_empty() { spack_env = Context.get(ctx, "SPACK_LOADED") ?? "" }
-    if !spack_env.is_empty() { facts.insert("spack_environment", spack_env) }
-    let vcsh = Context.get(ctx, "VCSH_REPO_NAME") ?? ""
-    if !vcsh.is_empty() { facts.insert("vcsh_repo", vcsh) }
+    if need_module(cfg, needed, "guix_shell") {
+        if Context.get(ctx, "GUIX_ENVIRONMENT") is .Some(v) && !v.is_empty() { facts.insert("guix_shell", v) }
+    }
+    if need_module(cfg, needed, "spack") {
+        let spack_env = Context.get(ctx, "SPACK_ENV") ?? ""
+        if spack_env.is_empty() { spack_env = Context.get(ctx, "SPACK_LOADED") ?? "" }
+        if !spack_env.is_empty() { facts.insert("spack_environment", spack_env) }
+    }
+    if need_module(cfg, needed, "vcsh") {
+        let vcsh = Context.get(ctx, "VCSH_REPO_NAME") ?? ""
+        if !vcsh.is_empty() { facts.insert("vcsh_repo", vcsh) }
+    }
 }
 
 fn gather_vcs(ctx: Context, det: Detection, needed: Vec<str>, mut facts: Map<str, str>) needs { std.sys.Fs, std.sys.Process } {
@@ -377,9 +408,8 @@ fn gather_vcs(ctx: Context, det: Detection, needed: Vec<str>, mut facts: Map<str
 }
 
 fn gather_system(ctx: Context, cfg: Config, det: Detection, needed: Vec<str>, mut facts: Map<str, str>) needs { std.sys.Fs, std.sys.Process } {
-    // ----- OS package / apt markers not needed -----
-    // ----- local IP (only under SSH) -----
-    if ssh_detected(ctx) {
+    // ----- local IP (only under SSH when enabled) -----
+    if need_module(cfg, needed, "localip") && ssh_detected(ctx) {
         let (ok, out) = run_argv(["hostname", "-I"], ctx.cwd, 300u64)
         if ok {
             let tout = out.trim().clone()
@@ -394,64 +424,72 @@ fn gather_system(ctx: Context, cfg: Config, det: Detection, needed: Vec<str>, mu
     }
 
     // ----- memory -----
-    let mem = read_quiet("/proc/meminfo")
-    if !mem.is_empty() {
-        let (total, used, stotal, sfree) = parse_meminfo(mem)
-        if total > 0u64 {
-            let ram = "${gib(used)}GiB/${gib(total)}GiB"
-            let swap = "${gib(stotal - sfree)}GiB/${gib(stotal)}GiB"
-            facts.insert("memory_ram", ram)
-            facts.insert("memory_swap", swap)
-            facts.insert("memory_percent", "${(used * 100u64) / total}")
+    if need_module(cfg, needed, "memory_usage") {
+        let mem = read_quiet("/proc/meminfo")
+        if !mem.is_empty() {
+            let (total, used, stotal, sfree) = parse_meminfo(mem)
+            if total > 0u64 {
+                let ram = "${gib(used)}GiB/${gib(total)}GiB"
+                let swap = "${gib(stotal - sfree)}GiB/${gib(stotal)}GiB"
+                facts.insert("memory_ram", ram)
+                facts.insert("memory_swap", swap)
+                facts.insert("memory_percent", "${(used * 100u64) / total}")
+            }
         }
     }
 
     // ----- battery -----
-    let entries: Option<Vec<std.sys.DirEntry>> = (try std.sys.Fs.list("/sys/class/power_supply")).ok()
-    if entries is .Some(list) {
-        for e in move list {
-            if !e.name.starts_with("BAT") { continue }
-            let base = "/sys/class/power_supply/${e.name}"
-            let cap = trim_nl(read_quiet("$base/capacity"))
-            if cap.is_empty() { continue }
-            facts.insert("battery_percent_num", cap.clone())
-            facts.insert("battery_percent", "$cap%")
-            facts.insert("battery_state", trim_nl(read_quiet("$base/status")))
-            break
+    if need_module(cfg, needed, "battery") {
+        let entries: Option<Vec<std.sys.DirEntry>> = (try std.sys.Fs.list("/sys/class/power_supply")).ok()
+        if entries is .Some(list) {
+            for e in move list {
+                if !e.name.starts_with("BAT") { continue }
+                let base = "/sys/class/power_supply/${e.name}"
+                let cap = trim_nl(read_quiet("$base/capacity"))
+                if cap.is_empty() { continue }
+                facts.insert("battery_percent_num", cap.clone())
+                facts.insert("battery_percent", "$cap%")
+                facts.insert("battery_state", trim_nl(read_quiet("$base/status")))
+                break
+            }
         }
     }
 
     // ----- container -----
-    let cname = ""
-    if exists_quiet("/run/.containerenv") {
-        let text = read_quiet("/run/.containerenv")
-        let n = find_json_string(text, "name")
-        if n.is_empty() {
-            let h = if ctx.hostname.is_empty() { Context.get(ctx, "HOSTNAME") ?? "container" } else { ctx.hostname.clone() }
-            cname = h
-        } else {
-            cname = n
+    if need_module(cfg, needed, "container") {
+        let cname = ""
+        if exists_quiet("/run/.containerenv") {
+            let text = read_quiet("/run/.containerenv")
+            let n = find_json_string(text, "name")
+            if n.is_empty() {
+                let h = if ctx.hostname.is_empty() { Context.get(ctx, "HOSTNAME") ?? "container" } else { ctx.hostname.clone() }
+                cname = h
+            } else {
+                cname = n
+            }
+        } else if exists_quiet("/run/host/container-manager") {
+            let mgr = trim_nl(read_quiet("/run/host/container-manager"))
+            if mgr == "toolbox" || mgr == "toolbx" {
+                cname = if ctx.hostname.is_empty() { Context.get(ctx, "HOSTNAME") ?? mgr } else { ctx.hostname.clone() }
+            } else {
+                cname = mgr
+            }
+        } else if exists_quiet("/run/systemd/container") {
+            cname = trim_nl(read_quiet("/run/systemd/container"))
+        } else if exists_quiet("/.dockerenv") {
+            cname = "docker"
         }
-    } else if exists_quiet("/run/host/container-manager") {
-        let mgr = trim_nl(read_quiet("/run/host/container-manager"))
-        if mgr == "toolbox" || mgr == "toolbx" {
-            cname = if ctx.hostname.is_empty() { Context.get(ctx, "HOSTNAME") ?? mgr } else { ctx.hostname.clone() }
-        } else {
-            cname = mgr
-        }
-    } else if exists_quiet("/run/systemd/container") {
-        cname = trim_nl(read_quiet("/run/systemd/container"))
-    } else if exists_quiet("/.dockerenv") {
-        cname = "docker"
+        if !cname.is_empty() { facts.insert("container_name", cname) }
     }
-    if !cname.is_empty() { facts.insert("container_name", cname) }
 
     // ----- netns (compare /proc/self/ns/net with /var/run/netns entries) -----
-    let ns_name = find_netns()
-    if !ns_name.is_empty() { facts.insert("netns_name", ns_name) }
+    if need_module(cfg, needed, "netns") {
+        let ns_name = find_netns()
+        if !ns_name.is_empty() { facts.insert("netns_name", ns_name) }
+    }
 
     // ----- direnv (direnv status --json) -----
-    if needed.contains("direnv") && (Context.get(ctx, "DIRENV_FILE") is .Some(_) || contains_file(det.files, ".envrc") || exists_quiet("${ctx.cwd}/.envrc")) {
+    if need_module(cfg, needed, "direnv") && (Context.get(ctx, "DIRENV_FILE") is .Some(_) || contains_file(det.files, ".envrc") || exists_quiet("${ctx.cwd}/.envrc")) {
         let (dok, dout) = run_argv(["direnv", "status", "--json"], ctx.cwd, 500u64)
         if dok {
             let (code, loaded, rcpath) = parse_direnv_json(dout)
@@ -464,15 +502,14 @@ fn gather_system(ctx: Context, cfg: Config, det: Detection, needed: Vec<str>, mu
     }
 
     // ----- mise -----
-    if Context.get(ctx, "MISE_ENV") is .Some(_) || contains_file(det.files, "mise.toml") || contains_file(det.files, ".tool-versions") || contains_file(det.files, "mise.local.toml") || contains_file(det.files, ".mise.toml") {
+    if need_module(cfg, needed, "mise") && (Context.get(ctx, "MISE_ENV") is .Some(_) || contains_file(det.files, "mise.toml") || contains_file(det.files, ".tool-versions") || contains_file(det.files, "mise.local.toml") || contains_file(det.files, ".mise.toml")) {
         facts.insert("mise_health", "healthy")
     }
 
     // ----- singularity -----
-    if exists_quiet("/.singularity.d") && !(Context.get(ctx, "SINGULARITY_NAME") ?? "").is_empty() {
+    if need_module(cfg, needed, "singularity") && exists_quiet("/.singularity.d") && !(Context.get(ctx, "SINGULARITY_NAME") ?? "").is_empty() {
         facts.insert("singularity_env", Context.get(ctx, "SINGULARITY_NAME") ?? "")
     }
-    let _ = cfg
 }
 
 fn gather_custom(ctx: Context, cfg: Config, det: Detection, needed: Vec<str>, mut facts: Map<str, str>) needs { std.sys.Process } {

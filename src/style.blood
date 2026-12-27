@@ -26,6 +26,7 @@ pub fn Style.is_plain(s: Style) -> bool {
 /// `bold italic fg:27`, or a palette name like `bold forest`.
 pub fn parse_style(spec: str, palette: Map<str, str>) -> Style {
     let s = Style {}
+    let next_is_bg = false
     for raw in spec.split(" ") {
         let tok = raw.trim()
         if tok.is_empty() { continue }
@@ -44,22 +45,26 @@ pub fn parse_style(spec: str, palette: Map<str, str>) -> Style {
             s.inverse = true
         } else if low == "none" || low == "reset" || low == "normal" {
             s = Style {}
+            next_is_bg = false
         } else if low.starts_with("fg:") {
             let color = resolve_color(low[3u64..low.len()].clone(), palette)
             if color.is_some() { s.fg = color }
+            next_is_bg = false
         } else if low.starts_with("bg:") {
             let color = resolve_color(low[3u64..low.len()].clone(), palette)
             if color.is_some() { s.bg = color }
+            next_is_bg = false
         } else if low == "on" {
-            // Starship advanced config allows `green on blue`
-            s.bg = s.fg.clone()
+            // Starship advanced config allows `green on blue` or `on blue`.
+            next_is_bg = true
         } else {
             let color = resolve_color(low, palette)
             if color.is_some() {
-                if s.fg.is_none() {
-                    s.fg = color
-                } else {
+                if next_is_bg || s.fg.is_some() {
                     s.bg = color
+                    next_is_bg = false
+                } else {
+                    s.fg = color
                 }
             }
         }
@@ -70,10 +75,15 @@ pub fn parse_style(spec: str, palette: Map<str, str>) -> Style {
 /// Resolve a named, numeric (256-color), `#RRGGBB` or palette color to its canonical spelling.
 /// Named colors stay names (`red`, `bright-red`); numeric colors stay digit strings (256-color).
 pub fn resolve_color(name: str, palette: Map<str, str>) -> Option<str> {
+    resolve_color_depth(name, palette, 0u64)
+}
+
+priv fn resolve_color_depth(name: str, palette: Map<str, str>, depth: u64) -> Option<str> {
+    if depth >= 16u64 { return .None }
     let key = ascii_lower(name.trim())
     if key.is_empty() || key == "none" || key == "reset" { return .None }
     let pal = palette.get_cloned(key)
-    if pal is .Some(v) { return resolve_color(v, palette) }
+    if pal is .Some(v) { return resolve_color_depth(v, palette, depth + 1u64) }
     if key.starts_with("#") { return .Some(key) }
     if is_ascii_digits(key) { return .Some(key) }
     let canonical = canonical_color_name(key)

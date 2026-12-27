@@ -119,4 +119,24 @@ add_newline = false
     assert format_float_trim(40.0, 0u64) == "40"
     assert format_float_trim(1.234, 2u64) == "1.23"
     assert format_float_trim(1.2, 2u64) == "1.2"
+    assert format_float_trim(-1.24, 2u64) == "-1.24"
+    assert format_float_trim(-1.26, 2u64) == "-1.26"
+}
+
+test "kubeconfig parser handles current-context at EOF and name before context" {
+    let text = "apiVersion: v1\ncontexts:\n- name: dev\n  context:\n    cluster: dev-c\n    namespace: dev-ns\n    user: dev-u\n- context:\n    cluster: prod-c\n    namespace: prod-ns\n    user: prod-u\n  name: prod\ncurrent-context: dev\n"
+    let (cur, ns, cluster, user) = parse_kubeconfig(text)
+    assert cur == "dev"
+    assert ns == "dev-ns"
+    assert cluster == "dev-c"
+    assert user == "dev-u"
+}
+
+test "json parsers handle reversed key order and object boundaries" {
+    let az = "{\"subscriptions\":[{\"isDefault\":true,\"user\":{\"name\":\"u@x\"},\"name\":\"DefaultSub\"},{\"isDefault\":false,\"name\":\"Other\"}]}"
+    assert parse_azure_subscription(az) == "DefaultSub"
+    let direnv = "{\"state\":{\"foundRC\":{},\"loadedRC\":{\"allowed\":0,\"path\":\"/other\"}}}"
+    let (code, loaded, path) = parse_direnv_json(direnv)
+    assert code == 1u64 && loaded && path == ""
+    assert find_json_string("{\"a\":\"name\",\"name\":\"real\"}", "name") == "real"
 }

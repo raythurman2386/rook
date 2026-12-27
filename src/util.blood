@@ -91,7 +91,6 @@ pub fn truncate_path(
     subs: Map<str, str>,
 ) -> str {
     let path = cwd
-    let max = if truncation_length == 0u64 { 3u64 } else { truncation_length }
     let repo_relative = false
 
     // Inside a repository, drop parents above the repo root so the path starts at
@@ -125,8 +124,8 @@ pub fn truncate_path(
     for p in move raw_parts {
         if !p.is_empty() { parts.push(p) }
     }
-    if parts.len() <= max { return path }
-    let start = parts.len() - max
+    if truncation_length == 0u64 || parts.len() <= truncation_length { return path }
+    let start = parts.len() - truncation_length
     let tail = std.text.join(parts.slice(start, parts.len()), "/")
     if truncation_symbol.is_empty() {
         tail
@@ -147,11 +146,20 @@ pub fn truncate_env_path(name: str, len: u64) -> str {
     std.text.join(parts.slice(parts.len() - len, parts.len()), "/")
 }
 
-/// Truncate a string to its last `len` characters, prefixing `symbol` when shortened.
-pub fn truncate_end(s: str, len: u64, symbol: str) -> str {
-    if s.len() <= len || len == 0u64 { return s.clone() }
-    let start = s.len() - len
-    "$symbol${s[start..s.len()]}"
+/// Truncate a string to its first `len` Unicode scalars, appending `symbol` when shortened.
+pub fn truncate_start(s: str, len: u64, symbol: str) -> str {
+    if len == 0u64 { return s.clone() }
+    let count = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if (b & 0xC0u8) != 0x80u8 {
+            if count == len { return "${s[0u64..i]}$symbol" }
+            count += 1u64
+        }
+        i += 1u64
+    }
+    s.clone()
 }
 
 /// Extract a compact version token from one line of tool output.
@@ -237,6 +245,15 @@ pub fn visible_width(s: str) -> u64 {
             }
             continue
         }
+        // Skip UTF-8 variation selectors (U+FE0E/U+FE0F) and ZWJ (U+200D).
+        if b == 0xEFu8 && i + 2u64 < s.len() && s.byte(i + 1u64) == 0xB8u8 && (s.byte(i + 2u64) == 0x8Eu8 || s.byte(i + 2u64) == 0x8Fu8) {
+            i += 3u64
+            continue
+        }
+        if b == 0xE2u8 && i + 2u64 < s.len() && s.byte(i + 1u64) == 0x80u8 && s.byte(i + 2u64) == 0x8Du8 {
+            i += 3u64
+            continue
+        }
         // Count UTF-8 lead bytes (and ASCII), skip continuation bytes.
         if (b & 0xC0u8) != 0x80u8 { width += 1u64 }
         i += 1u64
@@ -255,10 +272,10 @@ pub fn repeat_str(s: str, n: u64) -> str {
 pub fn format_float_trim(x: f64, decimals: u64) -> str {
     let unit: i64 = if decimals >= 2u64 { 100i64 } else if decimals == 1u64 { 10i64 } else { 1i64 }
     let scale: f64 = if decimals >= 2u64 { 100.0 } else if decimals == 1u64 { 10.0 } else { 1.0 }
-    let scaled = (x * scale + 0.5).floor()
-    let neg = scaled < 0.0
-    let abs = if neg { -scaled } else { scaled }
-    let total = abs.to_i64()
+    let neg = x < 0.0
+    let abs_x = if neg { -x } else { x }
+    let scaled = (abs_x * scale + 0.5).floor()
+    let total = scaled.to_i64()
     let whole = total / unit
     let frac = total % unit
     let sign = if neg { "-" } else { "" }

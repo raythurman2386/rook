@@ -1,4 +1,5 @@
 # rook shell integration (zsh)
+setopt prompt_subst
 autoload -Uz add-zsh-hook
 zmodload zsh/datetime 2>/dev/null
 zmodload zsh/parameter 2>/dev/null

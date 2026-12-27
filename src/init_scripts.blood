@@ -49,48 +49,67 @@ pub fn completions_script(shell: str, binary: str) -> Option<str> {
 
 priv fn bash_init(bin: str) -> str {
     let script = r##"# rook shell integration (bash)
-if [ -z "${__ROOK_BASH_HOOKED:-}" ]; then
-    __ROOK_BASH_HOOKED=1
+__rook_start_us=
+__rook_preexec_done=
+__rook_in_prompt=
+
+__rook_preexec() {
+    if [ -n "$__rook_in_prompt" ] || [ -n "$__rook_preexec_done" ]; then return; fi
+    __rook_preexec_done=1
+    __rook_start_us="${EPOCHREALTIME//./}"
+}
+
+__rook_precmd() {
+    local st=$?
+    __rook_in_prompt=1
+    local now_us duration_ms=0 jobs_n
+    now_us="${EPOCHREALTIME//./}"
+    if [ -n "$__rook_start_us" ] && [ "$now_us" -gt "$__rook_start_us" ] 2>/dev/null; then
+        duration_ms=$(( (now_us - __rook_start_us) / 1000 ))
+    fi
+    jobs_n=$(jobs -p 2>/dev/null | wc -l)
+    export ROOK_STATUS=$st ROOK_DURATION=$duration_ms ROOK_JOBS=$jobs_n ROOK_SHELL=bash
+    # Assign PS1 from command output so bash sees the \[...\] non-printing
+    # markers in the prompt string itself; output of $(...) in PS1 is not
+    # re-scanned for them and would render literally.
+    PS1="$(__ROOK_BIN prompt)"
     __rook_start_us=
     __rook_preexec_done=
     __rook_in_prompt=
+    return $st
+}
 
-    __rook_preexec() {
-        if [ -n "$__rook_in_prompt" ] || [ -n "$__rook_preexec_done" ]; then return; fi
-        __rook_preexec_done=1
-        __rook_start_us="${EPOCHREALTIME//./}"
-    }
-
-    __rook_precmd() {
-        local st=$?
-        __rook_in_prompt=1
-        local now_us duration_ms=0 jobs_n
-        now_us="${EPOCHREALTIME//./}"
-        if [ -n "$__rook_start_us" ] && [ "$now_us" -gt "$__rook_start_us" ] 2>/dev/null; then
-            duration_ms=$(( (now_us - __rook_start_us) / 1000 ))
+if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    __rook_has_pc=0
+    for __rook_pc_item in "${PROMPT_COMMAND[@]}"; do
+        if [[ "$__rook_pc_item" == "__rook_precmd" ]]; then
+            __rook_has_pc=1
+            break
         fi
-        jobs_n=$(jobs -p 2>/dev/null | wc -l)
-        export ROOK_STATUS=$st ROOK_DURATION=$duration_ms ROOK_JOBS=$jobs_n ROOK_SHELL=bash
-        # Assign PS1 from command output so bash sees the \[...\] non-printing
-        # markers in the prompt string itself; output of $(...) in PS1 is not
-        # re-scanned for them and would render literally.
-        PS1="$(__ROOK_BIN prompt)"
-        __rook_start_us=
-        __rook_preexec_done=
-        __rook_in_prompt=
-        return $st
-    }
-
-    PROMPT_COMMAND="__rook_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
-    trap '__rook_preexec' DEBUG
-    PS2="$(ROOK_SHELL=bash __ROOK_BIN prompt --continuation)"
+    done
+    if [[ "$__rook_has_pc" == "0" ]]; then
+        PROMPT_COMMAND=(__rook_precmd "${PROMPT_COMMAND[@]}")
+    fi
+    unset __rook_has_pc __rook_pc_item
+else
+    case ";${PROMPT_COMMAND:-};" in
+        *";__rook_precmd;"*) ;;
+        *)
+            __rook_pc="${PROMPT_COMMAND#;}"
+            PROMPT_COMMAND="__rook_precmd${__rook_pc:+;$__rook_pc}"
+            unset __rook_pc
+            ;;
+    esac
 fi
+trap '__rook_preexec' DEBUG
+PS2="$(ROOK_SHELL=bash __ROOK_BIN prompt --continuation)"
 "##
     script.replace("__ROOK_BIN", bin)
 }
 
 priv fn zsh_init(bin: str) -> str {
     let script = r##"# rook shell integration (zsh)
+setopt prompt_subst
 autoload -Uz add-zsh-hook
 zmodload zsh/datetime 2>/dev/null
 zmodload zsh/parameter 2>/dev/null
@@ -124,14 +143,14 @@ priv fn fish_init(bin: str) -> str {
 set -g __rook_start_ms 0
 
 function __rook_preexec --on-event fish_preexec
-    set -g __rook_start_ms (command date +%s%3N 2>/dev/null; or echo 0)
+    set -g __rook_start_ms (__ROOK_BIN time 2>/dev/null; or echo 0)
 end
 
 function fish_prompt
     set -l st $status
     set -l dur 0
     if test $__rook_start_ms -gt 0 2>/dev/null
-        set -l now_ms (command date +%s%3N 2>/dev/null; or echo 0)
+        set -l now_ms (__ROOK_BIN time 2>/dev/null; or echo 0)
         set dur (math $now_ms - $__rook_start_ms)
         if test $dur -lt 0
             set dur 0
@@ -166,43 +185,43 @@ function global:prompt {
 
 priv fn elvish_init(bin: str) -> str {
     let script = r##"# rook shell integration (Elvish)
-set edit:prompt = { __ROOK_BIN prompt }
-set edit:rprompt = { __ROOK_BIN prompt --right }
+set edit:prompt = { __ROOK_BIN prompt --shell elvish }
+set edit:rprompt = { __ROOK_BIN prompt --shell elvish --right }
 "##
     script.replace("__ROOK_BIN", bin)
 }
 
 priv fn tcsh_init(bin: str) -> str {
     let script = r##"# rook shell integration (tcsh)
-set prompt = "`__ROOK_BIN prompt`"
+set prompt = "`__ROOK_BIN prompt --shell tcsh`"
 "##
     script.replace("__ROOK_BIN", bin)
 }
 
 priv fn xonsh_init(bin: str) -> str {
     let script = r##"# rook shell integration (xonsh)
-$PROMPT = "$(__ROOK_BIN prompt)"
-$RIGHT_PROMPT = "$(__ROOK_BIN prompt --right)"
+$PROMPT = "$(__ROOK_BIN prompt --shell xonsh)"
+$RIGHT_PROMPT = "$(__ROOK_BIN prompt --shell xonsh --right)"
 "##
     script.replace("__ROOK_BIN", bin)
 }
 
 priv fn nushell_init(bin: str) -> str {
     let script = r##"# rook shell integration (Nushell)
-$env.PROMPT_COMMAND = { || ^__ROOK_BIN prompt }
-$env.PROMPT_COMMAND_RIGHT = { || ^__ROOK_BIN prompt --right }
+$env.PROMPT_COMMAND = { || ^__ROOK_BIN prompt --shell nushell }
+$env.PROMPT_COMMAND_RIGHT = { || ^__ROOK_BIN prompt --shell nushell --right }
 $env.PROMPT_INDICATOR = ""
 $env.PROMPT_INDICATOR_VI_INSERT = ""
 $env.PROMPT_INDICATOR_VI_NORMAL = ""
-$env.PROMPT_MULTILINE_INDICATOR = (^__ROOK_BIN prompt --continuation)
+$env.PROMPT_MULTILINE_INDICATOR = (^__ROOK_BIN prompt --shell nushell --continuation)
 "##
     script.replace("__ROOK_BIN", bin)
 }
 
 priv fn ion_init(bin: str) -> str {
     let script = r##"# rook shell integration (Ion)
-fn PROMPT { __ROOK_BIN prompt }
-fn RIGHT_PROMPT { __ROOK_BIN prompt --right }
+fn PROMPT { __ROOK_BIN prompt --shell ion }
+fn RIGHT_PROMPT { __ROOK_BIN prompt --shell ion --right }
 "##
     script.replace("__ROOK_BIN", bin)
 }

@@ -184,6 +184,7 @@ pub fn tool_extensions(name: str) -> Vec<str> {
 
 pub fn tool_folders(name: str) -> Vec<str> {
     match name {
+        "blood" => [".blood"],
         "dart" => [".dart_tool"],
         "elm" => ["elm-stuff"],
         "golang" => ["Godeps"],

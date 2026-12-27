@@ -39,3 +39,16 @@ test "apply_style omits escapes for plain style or disabled color" {
     assert apply_style(bold, "hello", false) == "hello"
     assert apply_style(bold, "hello", true) == "\x1b[1mhello\x1b[0m"
 }
+
+test "style handles cyclic palettes and on-background syntax" {
+    let pal = Map.new<str, str>()
+    pal.insert("a", "b")
+    pal.insert("b", "a")
+    assert resolve_color("a", pal) is Option.None
+    let bg_only = parse_style("on blue", pal)
+    assert bg_only.fg is Option.None
+    assert bg_only.bg == Option.Some("blue")
+    let both = parse_style("green on blue", pal)
+    assert both.fg == Option.Some("green")
+    assert both.bg == Option.Some("blue")
+}

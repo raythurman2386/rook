@@ -20,7 +20,7 @@ pub enum CliCommand {
         no_color: bool,
     }
     Init { shell: str, full: bool }
-    Module { name: str, list: bool, path: Option<str> }
+    Module { name: str, list: bool, path: Option<str>, props: Vec<str> }
     PrintConfig { default_only: bool, keys: Vec<str> }
     Explain { props: Vec<str> }
     Timings { props: Vec<str> }
@@ -73,22 +73,35 @@ pub fn parse_cli(move args: Vec<str>) -> CliCommand {
         let name = ""
         let list = false
         let path: Option<str> = .None
+        let props: Vec<str> = []
         let skip_next = false
         for i in 1u64..args.len() {
-            if skip_next { skip_next = false; continue }
+            if skip_next {
+                props.push(args[i].clone())
+                skip_next = false
+                continue
+            }
             let a = args[i].clone()
             if a == "-l" || a == "--list" { list = true }
-            else if a == "--path" && i + 1u64 < args.len() { path = .Some(args[i + 1u64].clone()); skip_next = true }
-            else if a.starts_with("--path=") { path = .Some(a[7u64..a.len()].clone()) }
-            else if a == "--status" && i + 1u64 < args.len() { skip_next = true }
-            else if a == "--cmd-duration" && i + 1u64 < args.len() { skip_next = true }
-            else if a == "--jobs" && i + 1u64 < args.len() { skip_next = true }
-            else if a == "--shell" && i + 1u64 < args.len() { skip_next = true }
-            else if a == "--keymap" && i + 1u64 < args.len() { skip_next = true }
-            else if a == "--terminal-width" && i + 1u64 < args.len() { skip_next = true }
-            else if !a.starts_with("-") && name.is_empty() { name = a }
+            else if (a == "--path" || a == "-p") && i + 1u64 < args.len() {
+                path = .Some(args[i + 1u64].clone())
+                props.push(a)
+                skip_next = true
+            }
+            else if a.starts_with("--path=") {
+                path = .Some(a[7u64..a.len()].clone())
+                props.push(a)
+            }
+            else if (a == "--status" || a == "-s" || a == "--cmd-duration" || a == "-d" || a == "--jobs" || a == "-j" || a == "--shell" || a == "--keymap" || a == "-k" || a == "--terminal-width" || a == "-w") && i + 1u64 < args.len() {
+                props.push(a)
+                skip_next = true
+            }
+            else if a.starts_with("-") {
+                props.push(a)
+            }
+            else if name.is_empty() { name = a }
         }
-        return CliCommand.Module { name, list, path }
+        return CliCommand.Module { name, list, path, props }
     }
     if sub == "print-config" {
         let default_only = false

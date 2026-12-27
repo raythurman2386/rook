@@ -3,7 +3,7 @@
 /// `rook`: a Starship-compatible cross-shell prompt written in pure Blood.
 Package {
     name: "rook"
-    version: "0.1.0"
+    version: "0.2.0"
     src: "src"
     entry: "rook.main"
     caps: [.Fs, .Stdio, .Env, .Process, .Clock]

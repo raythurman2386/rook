@@ -115,18 +115,20 @@ pub fn conda_env_name(ctx: Context, m: ModuleConfig) -> str {
 }
 
 pub fn battery_display_style(m: ModuleConfig, percent: u64) -> (str, bool) {
-    // Returns (style, hidden) from [[battery.display]] (threshold, style, hidden?).
+    // Returns (style, hidden) from [[battery.display]] using the lowest threshold >= percent.
     let tables = m.array_tables("display")
     if tables.is_empty() {
         if percent <= 10u64 { return (m.str("style", "red bold"), false) }
         return ("", true)
     }
     let chosen = ModuleConfig {}
+    let best_th = 18446744073709551615u64
     let found = false
     for t in tables {
         let th = t.int("threshold", 10u64)
-        if percent <= th && !found {
+        if percent <= th && (!found || th < best_th) {
             chosen = t.clone()
+            best_th = th
             found = true
         }
     }
@@ -147,7 +149,9 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
         let success = m.str("success_symbol", "")
         return ctx.status != 0u8 || !success.is_empty()
     }
-    if name == "cmd_duration" { return ctx.duration_ms >= m.int("min_time", 2000u64) }
+    if name == "cmd_duration" {
+        return ctx.duration_ms >= m.int("min_time", 2000u64) && (ctx.duration_ms >= 1000u64 || m.bool("show_milliseconds", false))
+    }
     if name == "time" { return true }
     if name == "jobs" { return ctx.jobs >= jobs_threshold(m) }
     if name == "username" { return username_shown(ctx, m) }
@@ -328,9 +332,15 @@ fn claude_display_hidden(m: ModuleConfig, pct: f64) -> bool {
     let tables = m.array_tables("display")
     if tables.is_empty() { return pct < 30.0 }
     let hidden = true
+    let best_th = -1.0
+    let found = false
     for t in tables {
         let th = t.float("threshold", 0.0)
-        if pct >= th { hidden = t.bool("hidden", false) }
+        if pct >= th && (!found || th >= best_th) {
+            hidden = t.bool("hidden", false)
+            best_th = th
+            found = true
+        }
     }
     hidden
 }
@@ -339,9 +349,15 @@ fn claude_cost_display_hidden(m: ModuleConfig, cost: f64) -> bool {
     let tables = m.array_tables("display")
     if tables.is_empty() { return cost < 1.0 }
     let hidden = true
+    let best_th = -1.0
+    let found = false
     for t in tables {
         let th = t.float("threshold", 0.0)
-        if cost >= th { hidden = t.bool("hidden", false) }
+        if cost >= th && (!found || th >= best_th) {
+            hidden = t.bool("hidden", false)
+            best_th = th
+            found = true
+        }
     }
     hidden
 }
@@ -354,9 +370,15 @@ pub fn claude_display_style(m: ModuleConfig, pct: f64) -> str {
         return "bold green"
     }
     let style = ""
+    let best_th = -1.0
+    let found = false
     for t in tables {
         let th = t.float("threshold", 0.0)
-        if pct >= th { style = t.str("style", "bold green") }
+        if pct >= th && (!found || th >= best_th) {
+            style = t.str("style", "bold green")
+            best_th = th
+            found = true
+        }
     }
     style
 }
@@ -369,9 +391,15 @@ pub fn claude_cost_display_style(m: ModuleConfig, cost: f64) -> str {
         return "bold green"
     }
     let style = ""
+    let best_th = -1.0
+    let found = false
     for t in tables {
         let th = t.float("threshold", 0.0)
-        if cost >= th { style = t.str("style", "bold green") }
+        if cost >= th && (!found || th >= best_th) {
+            style = t.str("style", "bold green")
+            best_th = th
+            found = true
+        }
     }
     style
 }
@@ -419,8 +447,14 @@ pub fn module_format(m: ModuleConfig, name: str, det: Detection) -> str {
 }
 
 pub fn character_segment(ctx: Context, m: ModuleConfig, palette: Map<str, str>, color: bool) -> str {
-    let sym = if ctx.shell == "zsh" && ctx.keymap == "vicmd" {
+    let sym = if ctx.keymap == "vicmd" {
         m.str("vimcmd_symbol", "[❮](bold green)")
+    } else if ctx.keymap == "visual" {
+        m.str("vimcmd_visual_symbol", "[❮](bold yellow)")
+    } else if ctx.keymap == "replace" {
+        m.str("vimcmd_replace_symbol", "[❮](bold purple)")
+    } else if ctx.keymap == "replace-one" {
+        m.str("vimcmd_replace_one_symbol", "[❮](bold purple)")
     } else if ctx.status == 0u8 {
         m.str("success_symbol", "[❯](bold green)")
     } else {
@@ -438,6 +472,23 @@ pub fn character_segment(ctx: Context, m: ModuleConfig, palette: Map<str, str>, 
 // Aggregated modules: env_var, custom, vcs
 // ---------------------------------------------------------------------------
 
+priv fn sort_strings(move xs: Vec<str>) -> Vec<str> {
+    let out = xs
+    let n = out.len()
+    let i = 1u64
+    while i < n {
+        let j = i
+        while j > 0u64 && out[j - 1u64] > out[j] {
+            let tmp = out[j - 1u64].clone()
+            out[j - 1u64] = out[j].clone()
+            out[j] = tmp
+            j -= 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
 pub fn env_var_names(cfg: Config) -> Vec<str> {
     let out: Vec<str> = []
     for key in cfg.modules.keys_view() {
@@ -447,7 +498,7 @@ pub fn env_var_names(cfg: Config) -> Vec<str> {
         let m = Config.module(cfg, "env_var")
         if !m.str("variable", "").is_empty() { out.push("env_var") }
     }
-    out
+    sort_strings(move out)
 }
 
 fn env_var_value(name: str, ctx: Context, cfg: Config) -> str {
@@ -496,7 +547,7 @@ pub fn custom_names(cfg: Config) -> Vec<str> {
     for key in cfg.modules.keys_view() {
         if key.starts_with("custom.") { out.push(key.clone()) }
     }
-    out
+    sort_strings(move out)
 }
 
 fn custom_active(name: str, ctx: Context, cfg: Config) -> bool {

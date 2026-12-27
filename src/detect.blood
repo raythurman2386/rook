@@ -123,7 +123,7 @@ priv fn scan_git_counts(cwd: str, r: git.Repo, has_branch: bool, with_status: bo
     counts.stashed = read_lines_quiet(log_path)
     if counts.stashed == 0u64 && exists_quiet("${r.git_dir}/refs/stash") { counts.stashed = 1u64 }
     if !with_status {
-        if has_branch || !exists_quiet("${r.git_dir}/HEAD") { return Option.Some(counts) }
+        let _ = has_branch
         return Option.Some(counts)
     }
     let entries: Option<Vec<git.status.Entry>> = (try git.status.status(r, git.status.Options.default())).ok()
@@ -182,33 +182,36 @@ pub fn matches_detect(m: ModuleConfig, files: Vec<str>, folders: Vec<str>) -> bo
     let positives = ModuleConfig.list(m, "detect_files")
     let extensions = ModuleConfig.list(m, "detect_extensions")
     let dirs = ModuleConfig.list(m, "detect_folders")
-    let has_positive = !positives.is_empty() || !extensions.is_empty() || !dirs.is_empty()
 
-    let positive_hit = !has_positive
+    let has_positive = false
+    let positive_hit = false
     let negative_hit = false
 
     for rule in positives {
         if rule.starts_with("!") {
             if any_name_matches(files, rule[1u64..rule.len()]) { negative_hit = true }
-        } else if any_name_matches(files, rule) {
-            positive_hit = true
+        } else {
+            has_positive = true
+            if any_name_matches(files, rule) { positive_hit = true }
         }
     }
     for rule in extensions {
         if rule.starts_with("!") {
             if any_extension_matches(files, rule[1u64..rule.len()]) { negative_hit = true }
-        } else if any_extension_matches(files, rule) {
-            positive_hit = true
+        } else {
+            has_positive = true
+            if any_extension_matches(files, rule) { positive_hit = true }
         }
     }
     for rule in dirs {
         if rule.starts_with("!") {
             if any_name_matches(folders, rule[1u64..rule.len()]) { negative_hit = true }
-        } else if any_name_matches(folders, rule) {
-            positive_hit = true
+        } else {
+            has_positive = true
+            if any_name_matches(folders, rule) { positive_hit = true }
         }
     }
-    positive_hit && !negative_hit
+    (!has_positive || positive_hit) && !negative_hit
 }
 
 priv fn any_name_matches(names: Vec<str>, target: str) -> bool {

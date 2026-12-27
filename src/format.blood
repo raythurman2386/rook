@@ -34,10 +34,11 @@ priv fn render_into(
                 i = i + 2u64
             } else {
                 let width = utf8_width(nb)
-                for k in i + 1u64..i + 1u64 + width {
+                let end_k = if i + 1u64 + width < stop { i + 1u64 + width } else { stop }
+                for k in i + 1u64..end_k {
                     out.push_byte(fmt.byte(k))
                 }
-                i = i + 1u64 + width
+                i = end_k
             }
             continue
         }
@@ -98,11 +99,7 @@ priv fn render_into(
                 i = close + 1u64
             }
             let text = inner.0.to_str() ?? ""
-            let resolved_spec = if style_spec.contains("$$style") {
-                style_spec.replace("$$style", vars.get_cloned("style") ?? "")
-            } else {
-                style_spec
-            }
+            let resolved_spec = resolve_style_vars(style_spec, vars)
             let style = parse_style(resolved_spec, palette)
             out.push_str(apply_style(style, move text, color))
             if inner.1 { had = true }
@@ -128,6 +125,33 @@ priv fn render_into(
         i += 1u64
     }
     (out, had, i)
+}
+
+priv fn resolve_style_vars(spec: str, vars: Map<str, str>) -> str {
+    if !spec.contains("$") { return spec.clone() }
+    let out = std.bytes.Bytes.with_capacity(spec.len())
+    let i = 0u64
+    while i < spec.len() {
+        let b = spec.byte(i)
+        if b == 36u8 {
+            let name_start = i + 1u64
+            let braced = name_start < spec.len() && spec.byte(name_start) == 123u8
+            let j = if braced { name_start + 1u64 } else { name_start }
+            let end = j
+            while end < spec.len() && is_var_byte(spec.byte(end)) {
+                end += 1u64
+            }
+            if end > j {
+                let name = spec[j..end].clone()
+                out.push_str(vars.get_cloned(name) ?? "")
+                i = if braced && end < spec.len() && spec.byte(end) == 125u8 { end + 1u64 } else { end }
+                continue
+            }
+        }
+        out.push_byte(b)
+        i += 1u64
+    }
+    out.to_str() ?? spec.clone()
 }
 
 priv fn is_var_byte(b: u8) -> bool {

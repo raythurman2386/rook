@@ -86,15 +86,21 @@ pub fn ModuleConfig.array_tables(m: ModuleConfig, key: str) -> Vec<ModuleConfig>
 
 pub struct Config {
     pub format: str
+    pub format_specified: bool = false
     pub right_format: str
+    pub right_format_specified: bool = false
     pub continuation_prompt: str
+    pub continuation_prompt_specified: bool = false
     pub add_newline: bool
     pub add_newline_specified: bool = false
     pub scan_timeout: u64
+    pub scan_timeout_specified: bool = false
     pub command_timeout: u64
+    pub command_timeout_specified: bool = false
     pub follow_symlinks: bool
     pub follow_symlinks_specified: bool = false
     pub palette: str
+    pub palette_specified: bool = false
     pub palettes: Map<str, Map<str, str>>
     pub modules: Map<str, ModuleConfig>
     pub profiles: Map<str, str>
@@ -149,11 +155,11 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
             for e in move entries {
                 let k = e.key
                 if k == "format" {
-                    if e.value is toml.Value.Str { v } { cfg.format = v }
+                    if e.value is toml.Value.Str { v } { cfg.format = v; cfg.format_specified = true }
                 } else if k == "right_format" {
-                    if e.value is toml.Value.Str { v } { cfg.right_format = v }
+                    if e.value is toml.Value.Str { v } { cfg.right_format = v; cfg.right_format_specified = true }
                 } else if k == "continuation_prompt" {
-                    if e.value is toml.Value.Str { v } { cfg.continuation_prompt = v }
+                    if e.value is toml.Value.Str { v } { cfg.continuation_prompt = v; cfg.continuation_prompt_specified = true }
                 } else if k == "add_newline" {
                     if e.value is toml.Value.Bool { v } {
                         cfg.add_newline = v
@@ -166,11 +172,11 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
                     }
                 } else if k == "scan_timeout" || k == "command_timeout" {
                     if e.value is toml.Value.Int { v } && v >= 0 {
-                        if k == "scan_timeout" { cfg.scan_timeout = v.to_u64() }
-                        else { cfg.command_timeout = v.to_u64() }
+                        if k == "scan_timeout" { cfg.scan_timeout = v.to_u64(); cfg.scan_timeout_specified = true }
+                        else { cfg.command_timeout = v.to_u64(); cfg.command_timeout_specified = true }
                     }
                 } else if k == "palette" {
-                    if e.value is toml.Value.Str { v } { cfg.palette = v }
+                    if e.value is toml.Value.Str { v } { cfg.palette = v; cfg.palette_specified = true }
                 } else if k == "palettes" {
                     if e.value is toml.Value.Table { entries: palettes } {
                         for p in move palettes {
@@ -234,14 +240,14 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
 
 priv fn merge_config(move base: Config, move over: Config, move source: str) -> Config {
     let cfg = base
-    if !over.format.is_empty() { cfg.format = over.format }
-    if !over.right_format.is_empty() { cfg.right_format = over.right_format }
-    if !over.continuation_prompt.is_empty() { cfg.continuation_prompt = over.continuation_prompt }
-    if over.add_newline_specified { cfg.add_newline = over.add_newline }
-    if over.follow_symlinks_specified { cfg.follow_symlinks = over.follow_symlinks }
-    if over.scan_timeout > 0 { cfg.scan_timeout = over.scan_timeout }
-    if over.command_timeout > 0 { cfg.command_timeout = over.command_timeout }
-    if !over.palette.is_empty() { cfg.palette = over.palette }
+    if over.format_specified { cfg.format = over.format; cfg.format_specified = true }
+    if over.right_format_specified { cfg.right_format = over.right_format; cfg.right_format_specified = true }
+    if over.continuation_prompt_specified { cfg.continuation_prompt = over.continuation_prompt; cfg.continuation_prompt_specified = true }
+    if over.add_newline_specified { cfg.add_newline = over.add_newline; cfg.add_newline_specified = true }
+    if over.follow_symlinks_specified { cfg.follow_symlinks = over.follow_symlinks; cfg.follow_symlinks_specified = true }
+    if over.scan_timeout_specified { cfg.scan_timeout = over.scan_timeout; cfg.scan_timeout_specified = true }
+    if over.command_timeout_specified { cfg.command_timeout = over.command_timeout; cfg.command_timeout_specified = true }
+    if over.palette_specified { cfg.palette = over.palette; cfg.palette_specified = true }
     for name in over.palettes.keys_view() {
         let .Some(colors) = over.palettes.get_cloned(name) else { continue }
         cfg.palettes.insert(name.clone(), colors)

@@ -91,9 +91,13 @@ test "init scripts emit hooks for every supported shell" {
     assert bash.contains("PS1=\"$(rook prompt)\"")
     assert !bash.contains("PS1='$(rook prompt)'")
     let zsh = init_script("zsh", "rook") ?? ""
-    assert zsh.contains("add-zsh-hook") && zsh.contains("PROMPT=")
+    assert zsh.contains("setopt prompt_subst") && zsh.contains("add-zsh-hook") && zsh.contains("PROMPT=")
     let fish = init_script("fish", "rook") ?? ""
-    assert fish.contains("function fish_prompt")
+    assert fish.contains("function fish_prompt") && fish.contains("rook time")
+    for sh in ["elvish", "tcsh", "xonsh", "nushell", "ion"] {
+        let sc = init_script(sh, "rook") ?? ""
+        assert sc.contains("--shell $sh")
+    }
     assert init_script("unknown-shell", "rook") is Option.None
 }
 

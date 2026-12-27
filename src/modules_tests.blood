@@ -201,3 +201,42 @@ test "full default prompt renders without ANSI leaks" {
     assert !prompt.contains("\x1b[")
     assert !prompt.contains("🪶")
 }
+
+test "review regressions: truncation, stashed, hex_status, blood folder, thresholds, negative detect" {
+    let empty = Map.new<str, str>()
+    assert truncate_path("/a/b/c/d/e", "/home/user", .None, 0u64, "", "~", true, empty) == "/a/b/c/d/e"
+    assert truncate_start("feature/日本語", 9u64, "…") == "feature/日…"
+
+    let cfg = cfg_with(r##"[git_status]
+staged = '+${count}'
+[status]
+disabled = false
+format = '[$hex_status]($style)'
+"##)
+    let det = Detection {
+        branch: .Some("feature/long-branch-name"),
+        counts: .Some(GitCounts { staged: 3, stashed: 1, ..GitCounts {} }),
+        folders: [".blood"],
+        ..Detection.empty()
+    }
+    let ctx = Context.default()
+    ctx.status = 255
+    assert module_segment("status", ctx, cfg, det.clone(), false) == "FF"
+    let gs = module_segment("git_status", ctx, cfg, det.clone(), false)
+    assert gs.contains("+3") && gs.contains("$") && !gs.contains(r#"\$"#)
+    assert tool_detected_with_config("blood", cfg, det, ctx)
+
+    let neg = ModuleConfig {}
+    neg.options.insert("detect_files", toml.Value.Array { items: [toml.Value.Str { v: "!Cargo.toml" }] })
+    assert matches_detect(neg, ["main.py"], [])
+    assert !matches_detect(neg, ["Cargo.toml"], [])
+
+    let bat_cfg = cfg_with("[[battery.display]]\nthreshold = 50\nstyle = 'yellow'\n[[battery.display]]\nthreshold = 20\nstyle = 'red'\n")
+    let (bstyle, bhidden) = battery_display_style(Config.module(bat_cfg, "battery"), 15u64)
+    assert bstyle == "red" && !bhidden
+
+    let cd_cfg = cfg_with("[cmd_duration]\nmin_time = 0\nshow_milliseconds = false\n")
+    let cd_ctx = Context.default()
+    cd_ctx.duration_ms = 500
+    assert !module_active("cmd_duration", cd_ctx, cd_cfg, Detection.empty())
+}

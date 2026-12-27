@@ -2,14 +2,14 @@
 set -g __rook_start_ms 0
 
 function __rook_preexec --on-event fish_preexec
-    set -g __rook_start_ms (command date +%s%3N 2>/dev/null; or echo 0)
+    set -g __rook_start_ms (rook time 2>/dev/null; or echo 0)
 end
 
 function fish_prompt
     set -l st $status
     set -l dur 0
     if test $__rook_start_ms -gt 0 2>/dev/null
-        set -l now_ms (command date +%s%3N 2>/dev/null; or echo 0)
+        set -l now_ms (rook time 2>/dev/null; or echo 0)
         set dur (math $now_ms - $__rook_start_ms)
         if test $dur -lt 0
             set dur 0
