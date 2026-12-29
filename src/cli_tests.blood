@@ -100,6 +100,10 @@ test "init scripts emit hooks for every supported shell" {
     // markers, so PS1 must be assigned from the prompt output in precmd.
     assert bash.contains("PS1=\"$(rook prompt)\"")
     assert !bash.contains("PS1='$(rook prompt)'")
+    // Modern Bash timestamps commands in PS0 (after prompt hooks/readline);
+    // the DEBUG trap is only a legacy fallback for Bash < 4.4.
+    assert bash.contains("PS0=") && bash.contains("__rook_preexec_ps0")
+    assert bash.contains("BASH_VERSINFO[0]") && bash.contains("__rook_legacy")
     assert bash.contains("COMP_LINE") && bash.contains("__rook_prompt_done")
     let zsh = init_script("zsh", "rook") ?? ""
     assert zsh.contains("setopt prompt_subst") && zsh.contains("add-zsh-hook") && zsh.contains("PROMPT=")
