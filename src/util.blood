@@ -179,7 +179,12 @@ pub fn version_token(w: str) -> str {
             break
         }
     }
-    out.to_str() ?? ""
+    let res = out.to_str() ?? ""
+    let end = res.len()
+    while end > 0u64 && res.byte(end - 1u64) == 46u8 {
+        end -= 1u64
+    }
+    res[0u64..end].clone()
 }
 
 /// Find the first dotted version token across all lines of tool output.

@@ -14,7 +14,7 @@
 ## What this is
 
 **Rook** is a drop-in-style reimplementation of [Starship](https://github.com/starship/starship) v1.28.1
-in Blood 0.0.22. It keeps Starship's module set, format-string language, TOML configuration,
+in Blood 0.0.26. It keeps Starship's module set, format-string language, TOML configuration,
 presets, profiles, shell integration and CLI surface, but every piece of it is implemented in
 Blood: no Rust code, no C code, no `git` subprocesses.
 
@@ -32,7 +32,7 @@ Blood: no Rust code, no C code, no `git` subprocesses.
 - **Computed default config** — `rook print-config --default` is byte-identical to
   `starship print-config --default`.
 
-> **Blood status:** Blood is pre-alpha (`0.0.22`). Rook uses neither Blood's cryptography nor TLS.
+> **Blood status:** Blood is pre-alpha (`0.0.26`). Rook uses neither Blood's cryptography nor TLS.
 
 ## Preview
 
@@ -133,7 +133,7 @@ blood build rook.main --release -o ./target/rook
 cp ./target/rook ~/.local/bin/rook
 ```
 
-Prerequisites: Blood 0.0.22 and Clang 16+ (`lld` recommended). Dependencies are vendored under
+Prerequisites: Blood 0.0.26 and Clang 16+ (`lld` recommended). Dependencies are vendored under
 `vendor/`, so builds need **no network and no `git` binary**.
 
 > **This machine's toolchain:** Blood 0.0.22 is at `~/.blood/bin/blood`, and Clang 18 is
