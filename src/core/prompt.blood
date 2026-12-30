@@ -12,35 +12,43 @@ pub fn render_prompt_raw(ctx: Context, cfg: Config, det: Detection, target: Targ
     let palette = Config.palette_colors(cfg)
     let vars = build_vars(ctx, cfg, det, color)
     match target {
-        Target.Main => {
-            let base = if cfg.format.is_empty() { r#"$all"# } else { cfg.format.clone() }
-            let fmt = expand_all_token(base, all_format(cfg, ctx, det))
-            let body = render_with_fill(fmt, vars, palette, color, ctx, cfg)
-            if cfg.add_newline { return "\n$body" }
-            body
-        }
-        Target.Right => {
-            if cfg.right_format.is_empty() { return "" }
-            let fmt = expand_all_token(cfg.right_format.clone(), all_format(cfg, ctx, det))
-            render_with_fill(fmt, vars, palette, color, ctx, cfg)
-        }
-        Target.Continuation { name: _ } => {
-            let fmt = if cfg.continuation_prompt.is_empty() { "[∙](bright-black) " } else { cfg.continuation_prompt.clone() }
-            render_format(fmt, vars, palette, color).0
-        }
-        Target.Profile { name } => {
-            let key = "${name}.format"
-            let direct = cfg.profiles.get_cloned(name.clone())
-            let named = cfg.profiles.get_cloned(key)
-            let builtin = if name == "claude-code" { r#"$claude_model$git_branch$claude_context$claude_cost"# } else { "" }
-            let fmt = if direct is .Some(v) { v } else if named is .Some(v) { v } else if !builtin.is_empty() { builtin } else { cfg.format.clone() }
-            if fmt.is_empty() { return "" }
-            let expanded = expand_all_token(fmt, all_format(cfg, ctx, det))
-            let body = render_with_fill(expanded, vars, palette, color, ctx, cfg)
-            if cfg.add_newline { return "\n$body" }
-            body
-        }
+        Target.Main => render_main_target(ctx, cfg, det, vars, palette, color),
+        Target.Right => render_right_target(ctx, cfg, det, vars, palette, color),
+        Target.Continuation { name: _ } => render_continuation_target(cfg, vars, palette, color),
+        Target.Profile { name } => render_profile_target(name, ctx, cfg, det, vars, palette, color),
     }
+}
+
+priv fn render_main_target(ctx: Context, cfg: Config, det: Detection, vars: Map<str, str>, palette: Map<str, str>, color: bool) -> str {
+    let base = if cfg.format.is_empty() { r#"$all"# } else { cfg.format.clone() }
+    let fmt = expand_all_token(base, all_format(cfg, ctx, det))
+    wrap_newline(render_with_fill(fmt, vars, palette, color, ctx, cfg), cfg.add_newline)
+}
+
+priv fn render_right_target(ctx: Context, cfg: Config, det: Detection, vars: Map<str, str>, palette: Map<str, str>, color: bool) -> str {
+    if cfg.right_format.is_empty() { return "" }
+    let fmt = expand_all_token(cfg.right_format.clone(), all_format(cfg, ctx, det))
+    render_with_fill(fmt, vars, palette, color, ctx, cfg)
+}
+
+priv fn render_continuation_target(cfg: Config, vars: Map<str, str>, palette: Map<str, str>, color: bool) -> str {
+    let fmt = if cfg.continuation_prompt.is_empty() { "[∙](bright-black) " } else { cfg.continuation_prompt.clone() }
+    render_format(fmt, vars, palette, color).0
+}
+
+priv fn render_profile_target(name: str, ctx: Context, cfg: Config, det: Detection, vars: Map<str, str>, palette: Map<str, str>, color: bool) -> str {
+    let key = "${name}.format"
+    let direct = cfg.profiles.get_cloned(name.clone())
+    let named = cfg.profiles.get_cloned(key)
+    let builtin = if name == "claude-code" { r#"$claude_model$git_branch$claude_context$claude_cost"# } else { "" }
+    let fmt = if direct is .Some(v) { v } else if named is .Some(v) { v } else if !builtin.is_empty() { builtin } else { cfg.format.clone() }
+    if fmt.is_empty() { return "" }
+    let expanded = expand_all_token(fmt, all_format(cfg, ctx, det))
+    wrap_newline(render_with_fill(expanded, vars, palette, color, ctx, cfg), cfg.add_newline)
+}
+
+priv fn wrap_newline(body: str, add_newline: bool) -> str {
+    if add_newline { "\n$body" } else { body }
 }
 
 pub fn build_vars(ctx: Context, cfg: Config, det: Detection, color: bool) -> Map<str, str> {
@@ -69,47 +77,55 @@ pub fn expand_all_token(move fmt: str, replacement: str) -> str {
     let out = std.bytes.Bytes.with_capacity(fmt.len() + replacement.len())
     let i = 0u64
     while i < fmt.len() {
-        let b = fmt.byte(i)
-        if b == 92u8 && i + 1u64 < fmt.len() {
-            out.push_byte(b)
-            out.push_byte(fmt.byte(i + 1u64))
-            i += 2u64
+        let step = copy_escaped_byte(fmt, i, mut out)
+        if step > 0u64 { i += step; continue }
+        if token_at(fmt, i, r#"$all"#) {
+            out.push_str(replacement)
+            i += 4u64
             continue
         }
-        if b == 36u8 && i + 4u64 <= fmt.len() && fmt.byte(i + 1u64) == 97u8 && fmt.byte(i + 2u64) == 108u8 && fmt.byte(i + 3u64) == 108u8 {
-            let after = if i + 4u64 < fmt.len() { fmt.byte(i + 4u64) } else { 0u8 }
-            let is_var_char = (after >= 97u8 && after <= 122u8) || (after >= 65u8 && after <= 90u8) || (after >= 48u8 && after <= 57u8) || after == 95u8
-            if !is_var_char {
-                out.push_str(replacement)
-                i += 4u64
-                continue
-            }
-        }
-        out.push_byte(b)
+        out.push_byte(fmt.byte(i))
         i += 1u64
     }
     out.to_str() ?? ""
+}
+
+/// Copy an escape sequence (`\x`) to `out`; returns bytes consumed or 0.
+priv fn copy_escaped_byte(fmt: str, i: u64, mut out: std.bytes.Bytes) -> u64 {
+    if fmt.byte(i) != 92u8 || i + 1u64 >= fmt.len() { return 0u64 }
+    out.push_byte(92u8)
+    out.push_byte(fmt.byte(i + 1u64))
+    2u64
+}
+
+/// True when `fmt` has an exact unescaped `token` at `i` followed by a non-identifier byte.
+priv fn token_at(fmt: str, i: u64, token: str) -> bool {
+    if fmt.byte(i) != 36u8 { return false }
+    if i + token.len() > fmt.len() { return false }
+    if fmt[i..i + token.len()] != token { return false }
+    let after = i + token.len()
+    if after >= fmt.len() { return true }
+    !is_ident_byte(fmt.byte(after))
+}
+
+pub fn is_ident_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
 }
 
 /// Find the byte index of an unescaped exact `$fill` token (not `$fill_something`).
 priv fn find_fill_token(fmt: str) -> Option<u64> {
     let i = 0u64
     while i < fmt.len() {
-        let b = fmt.byte(i)
-        if b == 92u8 && i + 1u64 < fmt.len() {
-            i += 2u64
-            continue
-        }
-        if b == 36u8 && i + 5u64 <= fmt.len() && fmt[i..i + 5u64] == r#"$fill"# {
-            let after_idx = i + 5u64
-            if after_idx == fmt.len() { return .Some(i) }
-            let after = fmt.byte(after_idx)
-            let is_var = (after >= 97u8 && after <= 122u8) || (after >= 65u8 && after <= 90u8) || (after >= 48u8 && after <= 57u8) || after == 95u8
-            if !is_var { return .Some(i) }
-        }
+        let step = skip_escape_len(fmt, i)
+        if step > 0u64 { i += step; continue }
+        if token_at(fmt, i, r#"$fill"#) { return .Some(i) }
         i += 1u64
     }
     .None
+}
+
+priv fn skip_escape_len(s: str, i: u64) -> u64 {
+    if s.byte(i) == 92u8 && i + 1u64 < s.len() { 2u64 } else { 0u64 }
 }
 
 /// Render a format string, expanding `$fill` to the remaining terminal width.
@@ -140,8 +156,14 @@ pub fn render_with_fill(fmt: str, vars: Map<str, str>, palette: Map<str, str>, c
 pub fn format_mentions_git_status(cfg: Config, profile: str, right: bool) -> bool {
     if module_disabled(cfg, "git_status") && module_disabled(cfg, "vcs") { return false }
     let pfmt = if profile.is_empty() { "" } else { cfg.profiles.get_cloned("${profile}.format") ?? "" }
-    for f in [cfg.format.clone(), cfg.right_format.clone(), pfmt] {
-        if f.contains("git_status") || f.contains("vcs") || f.contains("$$all") || f.contains("git_metrics") { return true }
-    }
-    right && cfg.right_format.contains("git_status")
+    if format_references_git(cfg.format) { return true }
+    if format_references_git(cfg.right_format) { return true }
+    if format_references_git(pfmt) { return true }
+    let _ = right
+    false
+}
+
+priv fn format_references_git(f: str) -> bool {
+    if f.contains("git_status") || f.contains("vcs") || f.contains("git_metrics") { return true }
+    f.contains(r#"$all"#)
 }

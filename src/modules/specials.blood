@@ -21,15 +21,15 @@ pub fn find_json_string(text: str, key: str) -> str {
 /// First JSON number value for `"key"` (skips non-key matches).
 pub fn find_json_number(text: str, key: str) -> str {
     let idx = json_after_key(text, key, 0u64) ?? return ""
-    let start = idx
     let i = idx
-    while i < text.len() {
-        let b = text.byte(i)
-        let ok = (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 43u8 || b == 46u8 || b == 101u8 || b == 69u8
-        if !ok { break }
-        i += 1u64
-    }
-    text[start..i].clone()
+    while i < text.len() && is_json_number_byte(text.byte(i), true) { i += 1u64 }
+    text[idx..i].clone()
+}
+
+priv fn is_json_number_byte(b: u8, allow_exp: bool) -> bool {
+    if (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 43u8 || b == 46u8 { return true }
+    if allow_exp && (b == 101u8 || b == 69u8) { return true }
+    false
 }
 
 /// First `key = value` or `key: value` line value.
@@ -47,12 +47,20 @@ pub fn find_ini_string(text: str, key: str) -> str {
 
 /// First `"key": "value"` or `key: "value"` occurrence (for mix.exs / YAML-ish files).
 pub fn find_key_colon_quoted(text: str, key: str) -> str {
-    let needle = key
-    let idx = text.find(needle) ?? return ""
-    let i = idx + needle.len()
-    while i < text.len() && (text.byte(i) == 32u8 || text.byte(i) == 9u8) { i += 1u64 }
+    let idx = text.find(key) ?? return ""
+    let i = skip_hspace(text, idx + key.len())
     if i >= text.len() || text.byte(i) != 58u8 { return "" }
-    i += 1u64
+    return quoted_after_colon(text, skip_hspace(text, i + 1u64))
+}
+
+priv fn skip_hspace(s: str, start: u64) -> u64 {
+    let i = start
+    while i < s.len() && (s.byte(i) == 32u8 || s.byte(i) == 9u8) { i += 1u64 }
+    i
+}
+
+priv fn quoted_after_colon(text: str, start: u64) -> str {
+    let i = start
     while i < text.len() && text.byte(i) != 34u8 && text.byte(i) != 39u8 {
         let b = text.byte(i)
         if b == 10u8 || b == 44u8 || b == 123u8 || b == 125u8 { return "" }
@@ -60,11 +68,11 @@ pub fn find_key_colon_quoted(text: str, key: str) -> str {
     }
     if i >= text.len() { return "" }
     let quote = text.byte(i)
-    let start = i + 1u64
-    let end = start
+    let s = i + 1u64
+    let end = s
     while end < text.len() && text.byte(end) != quote { end += 1u64 }
     if end >= text.len() { return "" }
-    text[start..end].clone()
+    text[s..end].clone()
 }
 
 /// TOML/YAML-style `version = "x"` or `version: x` line.
@@ -94,71 +102,92 @@ pub fn parse_manifest_version(filename: str, text: str) -> str {
 /// Parse `~/.kube/config` current context, namespace, cluster and user.
 /// Handles `current-context:` anywhere in the file and `name:` before or after `context:`.
 pub fn parse_kubeconfig(text: str) -> (str, str, str, str) {
-    let current = ""
+    let current = find_kube_current_context(text)
+    if current.is_empty() { return ("", "", "", "") }
+    let (cluster, ns, user) = scan_kube_contexts(text, current)
+    (current, ns, cluster, user)
+}
+
+priv fn find_kube_current_context(text: str) -> str {
     for line in text.lines() {
         let t = line.trim().clone()
         if t.starts_with("current-context:") {
-            current = strip_quotes(t[16u64..t.len()].trim().clone())
-            break
+            return strip_quotes(t[16u64..t.len()].trim().clone())
         }
     }
-    if current.is_empty() { return ("", "", "", "") }
+    ""
+}
 
-    let pending_name = ""
-    let pending_cluster = ""
-    let pending_ns = ""
-    let pending_user = ""
-    let found_cluster = ""
-    let found_ns = ""
-    let found_user = ""
-    let in_contexts = false
+struct KubeScan {
+    current: str
+    in_contexts: bool = false
+    pending_name: str = ""
+    pending_cluster: str = ""
+    pending_ns: str = ""
+    pending_user: str = ""
+    found_cluster: str = ""
+    found_ns: str = ""
+    found_user: str = ""
+}
+
+priv fn scan_kube_contexts(text: str, current: str) -> (str, str, str) {
+    let scan = KubeScan { current: current.clone() }
     for line in text.lines() {
-        let t = line.trim().clone()
-        if t.is_empty() || t.starts_with("#") { continue }
-        let ind = leading_spaces(line)
-        if ind == 0u64 && !t.starts_with("- ") {
-            if in_contexts && pending_name == current {
-                found_cluster = pending_cluster.clone()
-                found_ns = pending_ns.clone()
-                found_user = pending_user.clone()
-            }
-            in_contexts = t == "contexts:"
-            pending_name = ""
-            pending_cluster = ""
-            pending_ns = ""
-            pending_user = ""
-            continue
-        }
-        if !in_contexts { continue }
-        let body = t.clone()
-        if t.starts_with("- ") {
-            if pending_name == current {
-                found_cluster = pending_cluster.clone()
-                found_ns = pending_ns.clone()
-                found_user = pending_user.clone()
-            }
-            pending_name = ""
-            pending_cluster = ""
-            pending_ns = ""
-            pending_user = ""
-            body = t[2u64..t.len()].trim().clone()
-        }
-        if body.starts_with("cluster:") {
-            pending_cluster = strip_quotes(body[8u64..body.len()].trim().clone())
-        } else if body.starts_with("namespace:") {
-            pending_ns = strip_quotes(body[10u64..body.len()].trim().clone())
-        } else if body.starts_with("user:") {
-            pending_user = strip_quotes(body[5u64..body.len()].trim().clone())
-        } else if body.starts_with("name:") {
-            pending_name = strip_quotes(body[5u64..body.len()].trim().clone())
-        }
+        kube_scan_line(mut scan, line)
     }
-    if in_contexts && pending_name == current {
-        found_cluster = pending_cluster
-        found_ns = pending_ns
-        found_user = pending_user
+    kube_flush(mut scan)
+    (scan.found_cluster, scan.found_ns, scan.found_user)
+}
+
+priv fn kube_scan_line(mut scan: KubeScan, line: str) {
+    let t = line.trim().clone()
+    if t.is_empty() || t.starts_with("#") { return }
+    if leading_spaces(line) == 0u64 && !t.starts_with("- ") {
+        kube_start_section(mut scan, t)
+        return
     }
-    (current, found_ns, found_cluster, found_user)
+    if !scan.in_contexts { return }
+    let body = kube_entry_body(mut scan, t)
+    kube_apply_field(mut scan, body)
+}
+
+priv fn kube_start_section(mut scan: KubeScan, t: str) {
+    kube_flush(mut scan)
+    scan.in_contexts = t == "contexts:"
+    scan.pending_name = ""
+    scan.pending_cluster = ""
+    scan.pending_ns = ""
+    scan.pending_user = ""
+}
+
+priv fn kube_entry_body(mut scan: KubeScan, t: str) -> str {
+    if !t.starts_with("- ") { return t.clone() }
+    kube_flush(mut scan)
+    scan.pending_name = ""
+    scan.pending_cluster = ""
+    scan.pending_ns = ""
+    scan.pending_user = ""
+    t[2u64..t.len()].trim().clone()
+}
+
+priv fn kube_apply_field(mut scan: KubeScan, body: str) {
+    if body.starts_with("cluster:") {
+        scan.pending_cluster = strip_quotes(body[8u64..body.len()].trim().clone())
+    } else if body.starts_with("namespace:") {
+        scan.pending_ns = strip_quotes(body[10u64..body.len()].trim().clone())
+    } else if body.starts_with("user:") {
+        scan.pending_user = strip_quotes(body[5u64..body.len()].trim().clone())
+    } else if body.starts_with("name:") {
+        scan.pending_name = strip_quotes(body[5u64..body.len()].trim().clone())
+    }
+}
+
+priv fn kube_flush(mut scan: KubeScan) {
+    if scan.in_contexts && scan.pending_name == scan.current {
+        scan.found_cluster = scan.pending_cluster.clone()
+        scan.found_ns = scan.pending_ns.clone()
+        scan.found_user = scan.pending_user.clone()
+    }
 }
 
 /// Region for a profile from `~/.aws/config` (`[default]` or `[profile NAME]`).
@@ -192,13 +221,21 @@ pub fn parse_os_key(text: str) -> str {
     let id = ascii_lower(find_ini_string(text, "ID"))
     let name = ascii_lower(find_ini_string(text, "NAME"))
     let like = ascii_lower(find_ini_string(text, "ID_LIKE"))
-    if id == "linuxmint" || name.contains("mint") { return "Mint" }
+    if os_key_is_mint(id, name) { return "Mint" }
     let early = os_key_early(id)
     if !early.is_empty() { return early }
-    if id == "opensuse" || id.starts_with("opensuse") || id == "sles" || like.contains("suse") { return "openSUSE" }
+    if os_key_is_suse(id, like) { return "openSUSE" }
     let late = os_key_late(id)
     if !late.is_empty() { return late }
     os_key_from_like(like)
+}
+
+priv fn os_key_is_mint(id: str, name: str) -> bool {
+    id == "linuxmint" || name.contains("mint")
+}
+
+priv fn os_key_is_suse(id: str, like: str) -> bool {
+    id == "opensuse" || id.starts_with("opensuse") || id == "sles" || like.contains("suse")
 }
 
 priv fn os_key_early(id: str) -> str {
@@ -317,26 +354,40 @@ pub fn default_os_symbol(key: str) -> str {
 /// Parse `/proc/meminfo` into (total_kb, used_kb, swap_total_kb, swap_free_kb).
 /// `used` follows sysinfo/Starship: total - free - buffers - cached - sreclaimable.
 pub fn parse_meminfo(text: str) -> (u64, u64, u64, u64) {
-    let total = 0u64
-    let free = 0u64
-    let buffers = 0u64
-    let cached = 0u64
-    let reclaim = 0u64
-    let stotal = 0u64
-    let sfree = 0u64
+    let info = MemInfo {}
     for line in text.lines() {
-        let t = line.trim().clone()
-        if t.starts_with("MemTotal:") { total = meminfo_kb(t) }
-        else if t.starts_with("MemFree:") { free = meminfo_kb(t) }
-        else if t.starts_with("Buffers:") { buffers = meminfo_kb(t) }
-        else if t.starts_with("Cached:") { cached = meminfo_kb(t) }
-        else if t.starts_with("SReclaimable:") { reclaim = meminfo_kb(t) }
-        else if t.starts_with("SwapTotal:") { stotal = meminfo_kb(t) }
-        else if t.starts_with("SwapFree:") { sfree = meminfo_kb(t) }
+        meminfo_apply(mut info, line.trim().clone())
     }
-    let deduct = free + buffers + cached + reclaim
-    let used = if total > deduct { total - deduct } else { 0u64 }
-    (total, used, stotal, sfree)
+    let deduct = info.free + info.buffers + info.cached + info.reclaim
+    let used = if info.total > deduct { info.total - deduct } else { 0u64 }
+    (info.total, used, info.stotal, info.sfree)
+}
+
+@derive(Copy)
+struct MemInfo {
+    total: u64 = 0
+    free: u64 = 0
+    buffers: u64 = 0
+    cached: u64 = 0
+    reclaim: u64 = 0
+    stotal: u64 = 0
+    sfree: u64 = 0
+}
+
+priv fn meminfo_apply(mut info: MemInfo, t: str) {
+    if meminfo_main_field(mut info, t) { return }
+    if t.starts_with("SwapTotal:") { info.stotal = meminfo_kb(t) }
+    else if t.starts_with("SwapFree:") { info.sfree = meminfo_kb(t) }
+}
+
+priv fn meminfo_main_field(mut info: MemInfo, t: str) -> bool {
+    if t.starts_with("MemTotal:") { info.total = meminfo_kb(t) }
+    else if t.starts_with("MemFree:") { info.free = meminfo_kb(t) }
+    else if t.starts_with("Buffers:") { info.buffers = meminfo_kb(t) }
+    else if t.starts_with("Cached:") { info.cached = meminfo_kb(t) }
+    else if t.starts_with("SReclaimable:") { info.reclaim = meminfo_kb(t) }
+    else { return false }
+    true
 }
 
 priv fn meminfo_kb(line: str) -> u64 {
@@ -400,20 +451,9 @@ pub fn json_after_key(text: str, key: str, from: u64) -> Option<u64> {
         let rest = text[pos..text.len()].clone()
         let found = rest.find(needle) ?? return .None
         let after = pos + found + needle.len()
-        let i = after
-        while i < text.len() {
-            let b = text.byte(i)
-            if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break }
-            i += 1u64
-        }
+        let i = skip_json_ws(text, after)
         if i < text.len() && text.byte(i) == 58u8 {
-            i += 1u64
-            while i < text.len() {
-                let b = text.byte(i)
-                if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break }
-                i += 1u64
-            }
-            return .Some(i)
+            return .Some(skip_json_ws(text, i + 1u64))
         }
         pos = after
     }
@@ -431,10 +471,7 @@ priv fn json_object_end(text: str, open_brace: u64) -> u64 {
         if in_str {
             if b == 92u8 { i += 2u64; continue }
             if b == 34u8 { in_str = false }
-            i += 1u64
-            continue
-        }
-        if b == 34u8 { in_str = true }
+        } else if b == 34u8 { in_str = true }
         else if b == 123u8 { depth += 1u64 }
         else if b == 125u8 {
             if depth <= 1u64 { return i + 1u64 }
@@ -460,15 +497,9 @@ pub fn json_string_at(text: str, idx: u64) -> str {
 }
 
 pub fn json_number_at(text: str, idx: u64) -> str {
-    let start = idx
     let i = idx
-    while i < text.len() {
-        let b = text.byte(i)
-        let ok = (b >= 48u8 && b <= 57u8) || b == 45u8 || b == 43u8 || b == 46u8
-        if !ok { break }
-        i += 1u64
-    }
-    text[start..i].clone()
+    while i < text.len() && is_json_number_byte(text.byte(i), false) { i += 1u64 }
+    text[idx..i].clone()
 }
 
 pub fn json_bool_at(text: str, idx: u64) -> bool {
@@ -505,49 +536,52 @@ pub fn parse_direnv_json(text: str) -> (u64, bool, str) {
 
 /// Value for `key` inside `profiles.<active_profile>` in a Scaleway config.yaml.
 pub fn parse_scw_value(text: str, active_profile: str, key: str) -> str {
-    let in_profiles = false
-    let in_profile = false
-    let profile_indent = 0u64
+    let scw = ScwParse {}
     for line in text.lines() {
         let t = line.trim().clone()
         if t.is_empty() { continue }
         let ind = leading_spaces(line)
         if t == "profiles:" {
-            in_profiles = true
-            in_profile = false
+            scw.in_profiles = true
+            scw.in_profile = false
             continue
         }
-        if !in_profiles { continue }
-        if !in_profile {
-            if ind > 0u64 && t.starts_with(active_profile) {
-                let rest = t[active_profile.len()..t.len()].trim().clone()
-                if rest.starts_with(":") {
-                    in_profile = true
-                    profile_indent = ind
-                }
-            }
+        if !scw.in_profiles { continue }
+        if !scw.in_profile {
+            scw_enter_profile(mut scw, t, ind, active_profile)
             continue
         }
-        if ind <= profile_indent {
-            in_profile = false
-            if ind > 0u64 && t.starts_with(active_profile) {
-                let rest = t[active_profile.len()..t.len()].trim().clone()
-                if rest.starts_with(":") {
-                    in_profile = true
-                    profile_indent = ind
-                }
-            }
+        if ind <= scw.profile_indent {
+            scw.in_profile = false
+            scw_enter_profile(mut scw, t, ind, active_profile)
             continue
         }
-        if t.starts_with(key) {
-            let rest = t[key.len()..t.len()].trim().clone()
-            if rest.starts_with(":") {
-                return strip_quotes(rest[1u64..rest.len()].trim().clone())
-            }
-        }
+        if scw_value_line(t, key) is .Some(v) { return v }
     }
-    // fall back to a top-level `key: value`
     find_ini_string(text, key)
+}
+
+@derive(Copy)
+struct ScwParse {
+    in_profiles: bool = false
+    in_profile: bool = false
+    profile_indent: u64 = 0
+}
+
+priv fn scw_enter_profile(mut scw: ScwParse, t: str, ind: u64, active_profile: str) {
+    if ind == 0u64 || !t.starts_with(active_profile) { return }
+    let rest = t[active_profile.len()..t.len()].trim().clone()
+    if rest.starts_with(":") {
+        scw.in_profile = true
+        scw.profile_indent = ind
+    }
+}
+
+priv fn scw_value_line(t: str, key: str) -> Option<str> {
+    if !t.starts_with(key) { return .None }
+    let rest = t[key.len()..t.len()].trim().clone()
+    if rest.starts_with(":") { return .Some(strip_quotes(rest[1u64..rest.len()].trim().clone())) }
+    .None
 }
 
 /// Skip JSON whitespace starting at `i`.
@@ -574,6 +608,7 @@ priv fn json_string_end(s: str, s_start: u64) -> u64 {
 }
 
 /// Find a top-level (depth-1) field value index inside a JSON object string `obj`.
+/// Find a top-level (depth-1) field value index inside a JSON object string `obj`.
 priv fn json_top_field(obj: str, key: str) -> Option<u64> {
     let depth = 0u64
     let i = 0u64
@@ -586,18 +621,25 @@ priv fn json_top_field(obj: str, key: str) -> Option<u64> {
             continue
         }
         if b == 34u8 {
-            let s_start = i + 1u64
-            let s_end = json_string_end(obj, s_start)
-            if s_end >= obj.len() { return .None }
-            let k = obj[s_start..s_end].clone()
-            let j = skip_json_ws(obj, s_end + 1u64)
-            if depth == 1u64 && j < obj.len() && obj.byte(j) == 58u8 && k == key {
-                return .Some(skip_json_ws(obj, j + 1u64))
-            }
-            i = s_end + 1u64
+            let found = json_top_key_match(obj, i, depth, key)
+            if found is .Some(v) { return .Some(v) }
+            i = json_string_end(obj, i + 1u64) + 1u64
             continue
         }
         i += 1u64
+    }
+    .None
+}
+
+priv fn json_top_key_match(obj: str, i: u64, depth: u64, key: str) -> Option<u64> {
+    if depth != 1u64 { return .None }
+    let s_start = i + 1u64
+    let s_end = json_string_end(obj, s_start)
+    if s_end >= obj.len() { return .None }
+    let k = obj[s_start..s_end].clone()
+    let j = skip_json_ws(obj, s_end + 1u64)
+    if j < obj.len() && obj.byte(j) == 58u8 && k == key {
+        return .Some(skip_json_ws(obj, j + 1u64))
     }
     .None
 }
@@ -612,16 +654,19 @@ pub fn parse_azure_subscription(text: str) -> str {
         if b == 93u8 { break }
         if b == 123u8 {
             let end = json_object_end(text, i)
-            let obj = text[i..end].clone()
-            if json_top_field(obj, "isDefault") is .Some(di) && json_bool_at(obj, di) {
-                if json_top_field(obj, "name") is .Some(ni) {
-                    return json_string_at(obj, ni)
-                }
-            }
+            let name = azure_default_name(text[i..end].clone())
+            if !name.is_empty() { return name }
             i = end
             continue
         }
         i += 1u64
+    }
+    ""
+}
+
+priv fn azure_default_name(obj: str) -> str {
+    if json_top_field(obj, "isDefault") is .Some(di) && json_bool_at(obj, di) {
+        if json_top_field(obj, "name") is .Some(ni) { return json_string_at(obj, ni) }
     }
     ""
 }

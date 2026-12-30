@@ -34,12 +34,6 @@ pub fn Detection.empty() -> Detection {
     Detection {}
 }
 
-/// Inspect one directory (one `Fs.list`) and, if present, its Git repository.
-/// I/O errors are treated as "no detection" so a prompt never fails to render.
-pub fn detect(cwd: str) -> Detection needs { std.sys.Fs } {
-    detect_with_options(cwd, true)
-}
-
 /// Like `detect`, but skips the full worktree status scan unless `with_status` is true.
 /// Branch, commit, state and repo-root discovery remain cheap (no worktree walk).
 pub fn detect_with_options(cwd: str, with_status: bool) -> Detection needs { std.sys.Fs } {

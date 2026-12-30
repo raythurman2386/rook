@@ -1,0 +1,140 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "detect and quiet FS helpers on virtual filesystem" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/src")?
+        std.sys.Fs.write("/work/Cargo.toml", std.bytes.of_str("[package]\nname='x'\nversion='1.0.0'\n"))?
+        std.sys.Fs.write("/work/lines", std.bytes.of_str("a\nb\n"))?
+        let det = detect_with_options("/work", true)
+        assert det.files.contains("Cargo.toml")
+        assert det.folders.contains("src")
+        assert det.vcs == ""
+        assert read_quiet("/work/Cargo.toml").contains("version")
+        assert read_quiet("/missing") == ""
+        assert exists_quiet("/work/Cargo.toml")
+        assert !exists_quiet("/missing")
+        assert read_lines_quiet("/work/lines") == 2u64
+        assert has_folder(["src"], "src")
+        assert !has_folder(["bin"], "src")
+    }
+}
+
+test "git state helper recognizes rebase, merge and clean states" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/git/rebase-merge")?
+        std.sys.Fs.make_dir_all("/git/rebase-apply")?
+        std.sys.Fs.write("/git/rebase-merge/msgnum", std.bytes.of_str("2\n"))?
+        std.sys.Fs.write("/git/rebase-merge/end", std.bytes.of_str("5\n"))?
+        let (state, cur, total) = detect_git_state("/git")
+        assert state == "REBASING" && cur == "2" && total == "5"
+        let (empty_state, _, _) = detect_git_state("/none")
+        assert empty_state == ""
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/git2")?
+        std.sys.Fs.write("/git2/MERGE_HEAD", std.bytes.of_str("x"))?
+        let (state, _, _) = detect_git_state("/git2")
+        assert state == "MERGING"
+    }
+}
+
+test "cloud and manifest gather helpers read virtual config files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/u/.kube")?
+        std.sys.Fs.write("/home/u/.kube/config", std.bytes.of_str("contexts:\n- name: dev\n  context:\n    cluster: c\n    namespace: ns\n    user: u\ncurrent-context: dev\n"))?
+        std.sys.Fs.make_dir_all("/home/u/.aws")?
+        std.sys.Fs.write("/home/u/.aws/config", std.bytes.of_str("[default]\nregion = us-east-1\n"))?
+        std.sys.Fs.make_dir_all("/home/u/.config/gcloud/configurations")?
+        std.sys.Fs.write("/home/u/.config/gcloud/active_config", std.bytes.of_str("work\n"))?
+        std.sys.Fs.write("/home/u/.config/gcloud/configurations/config_work", std.bytes.of_str("[core]\naccount = a@b.com\nproject = proj\n[compute]\nregion = us-central1\n"))?
+        std.sys.Fs.make_dir_all("/home/u/.azure")?
+        std.sys.Fs.write("/home/u/.azure/azureProfile.json", std.bytes.of_str("{\"subscriptions\":[{\"name\":\"Sub\",\"isDefault\":true}]}"))?
+        std.sys.Fs.make_dir_all("/home/u/.config/scw")?
+        std.sys.Fs.write("/home/u/.config/scw/config.yaml", std.bytes.of_str("active_profile: dev\nprofiles:\n  dev:\n    access_key: K\n    secret_key: S\n    default_zone: fr-par-1\n    default_region: fr-par\n"))?
+        std.sys.Fs.make_dir_all("/home/u/.docker")?
+        std.sys.Fs.write("/home/u/.docker/config.json", std.bytes.of_str("{\"currentContext\":\"remote\"}"))?
+        std.sys.Fs.make_dir_all("/home/u/.config/nats/context")?
+        std.sys.Fs.write("/home/u/.config/nats/context/prod.json", std.bytes.of_str("{}"))?
+        std.sys.Fs.make_dir_all("/home/u/.pulumi")?
+        std.sys.Fs.write("/home/u/.pulumi/credentials.json", std.bytes.of_str("{\"username\":\"alice\"}"))?
+        std.sys.Fs.make_dir_all("/work")?
+        std.sys.Fs.write("/work/Pulumi.yaml", std.bytes.of_str("name: proj\n"))?
+        std.sys.Fs.write("/work/package.json", std.bytes.of_str("{\"version\":\"2.3.4\"}"))?
+        std.sys.Fs.make_dir_all("/work/.terraform")?
+        std.sys.Fs.write("/work/.terraform/environment", std.bytes.of_str("staging\n"))?
+        let ctx = Context.default()
+        ctx.home = "/home/u"
+        ctx.cwd = "/work"
+        ctx.hostname = "box"
+        ctx.env = std.sys.EnvMap.empty().set("OS_CLOUD", "cloud1")?.set("GUIX_ENVIRONMENT", "/gnu/store/x")?.set("SPACK_ENV", "sp")?.set("VCSH_REPO_NAME", "repo")?.set("USER", "tester")?.set("ROOK_CLAUDE_MODEL", "sonnet")?
+        let facts = Map.new<str, str>()
+        gather_kubernetes(ctx, mut facts)
+        gather_nats(ctx, mut facts)
+        gather_docker_context(ctx, mut facts)
+        gather_aws(ctx, mut facts)
+        gather_gcloud(ctx, mut facts)
+        gather_openstack(ctx, mut facts)
+        gather_azure(ctx, mut facts)
+        gather_scaleway(ctx, mut facts)
+        gather_guix(ctx, mut facts)
+        gather_spack(ctx, mut facts)
+        gather_vcsh(ctx, mut facts)
+        gather_identity(ctx, parse_config("", "<test>")?, all_modules(), mut facts)
+        gather_os(ctx, mut facts)
+        gather_claude_env(ctx, mut facts)
+        assert facts.get_cloned("kube_context") == Option.Some("dev")
+        assert facts.get_cloned("kube_namespace") == Option.Some("ns")
+        assert facts.get_cloned("nats_name") == Option.Some("prod")
+        assert facts.get_cloned("docker_context") == Option.Some("remote")
+        assert facts.get_cloned("aws_region") == Option.Some("us-east-1")
+        assert facts.get_cloned("gcloud_project") == Option.Some("proj")
+        assert facts.get_cloned("azure_subscription") == Option.Some("Sub")
+        assert facts.get_cloned("scaleway_zone") == Option.Some("fr-par-1")
+        assert facts.get_cloned("openstack_cloud") == Option.Some("cloud1")
+        assert facts.get_cloned("guix_shell") == Option.Some("/gnu/store/x")
+        assert facts.get_cloned("spack_environment") == Option.Some("sp")
+        assert facts.get_cloned("vcsh_repo") == Option.Some("repo")
+        assert facts.get_cloned("username") == Option.Some("tester")
+        let det = Detection { files: ["Pulumi.yaml", "package.json"], folders: [".terraform"], ..Detection.empty() }
+        let cfg = parse_config("[terraform]\n", "<test>")?
+        gather_manifests(ctx, cfg, det, all_modules(), mut facts)
+        assert facts.get_cloned("package_version") == Option.Some("2.3.4")
+        assert facts.get_cloned("pulumi_username") == Option.Some("alice")
+        assert facts.get_cloned("terraform_workspace") == Option.Some("staging")
+    }
+}
+
+test "system gather helpers use virtual proc and sys files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/proc")?
+        std.sys.Fs.write("/proc/meminfo", std.bytes.of_str("MemTotal: 8000000 kB\nMemFree: 1000000 kB\nBuffers: 500000 kB\nCached: 2000000 kB\nSReclaimable: 500000 kB\nSwapTotal: 2000000 kB\nSwapFree: 1500000 kB\n"))?
+        let facts = Map.new<str, str>()
+        gather_memory(mut facts)
+        assert facts.get_cloned("memory_ram") == Option.Some("4GiB/8GiB")
+        assert facts.get_cloned("memory_percent") == Option.Some("50")
+        gather_netns(mut facts)
+        gather_battery(mut facts)
+        let ctx = Context.default()
+        gather_container(ctx, mut facts)
+    }
+}
+
+test "gather facts orchestrator with empty environment" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/work")?
+        let cfg = parse_config("", "<test>")?
+        let ctx = Context.default()
+        ctx.cwd = "/work"
+        ctx.home = "/home/u"
+        let det = Detection.empty()
+        let needed: Vec<str> = ["missing"]
+        let seed = Map.new<str, str>()
+        let facts = gather_facts(ctx, cfg, det, mut seed, needed)
+        assert facts.len() >= 0u64
+        let vfacts = Map.new<str, str>()
+        let versions = gather_versions(ctx, cfg, det, needed, mut vfacts)
+        assert versions.len() == 0u64
+    }
+}

@@ -154,10 +154,9 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
         toml.Value.Table { entries } => {
             for e in move entries {
                 let k = e.key
-                if apply_top_value(mut cfg, k.clone(), move e.value) is .Some(v) {
-                    if v is toml.Value.Table { entries: mod_entries } {
-                        apply_module_table(mut cfg, k, move mod_entries)
-                    }
+                if apply_top_value(mut cfg, k, e.value) { continue }
+                if e.value is toml.Value.Table { entries: mod_entries } {
+                    apply_module_table(mut cfg, k, move mod_entries)
                 }
             }
         }
@@ -166,84 +165,103 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
     cfg
 }
 
-/// Apply a top-level scalar/table key. Returns `Some(value)` when the entry is a
-/// module table that the caller should install.
-priv fn apply_top_value(mut cfg: Config, k: str, move v: toml.Value) -> Option<toml.Value> {
+/// Apply a top-level scalar/table key; returns true when `k` was recognised.
+priv fn apply_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "$$schema" || k.starts_with("__") { return true }
+    if apply_string_top_value(mut cfg, k, v) { return true }
+    if apply_bool_top_value(mut cfg, k, v) { return true }
+    if apply_int_top_value(mut cfg, k, v) { return true }
+    apply_table_top_value(mut cfg, k, v)
+}
+
+priv fn opt_str(v: toml.Value) -> Option<str> {
+    match v {
+        toml.Value.Str { v: val } => .Some(val.clone()),
+        _ => .None,
+    }
+}
+
+priv fn opt_bool(v: toml.Value) -> Option<bool> {
+    match v {
+        toml.Value.Bool { v: val } => .Some(val),
+        _ => .None,
+    }
+}
+
+priv fn opt_u64(v: toml.Value) -> Option<u64> {
+    match v {
+        toml.Value.Int { v: val } if val >= 0 => .Some(val.to_u64()),
+        _ => .None,
+    }
+}
+
+priv fn apply_string_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
     if k == "format" {
-        match v {
-            toml.Value.Str { v: val } => { cfg.format = val; cfg.format_specified = true }
-            _ => ()
-        }
-        return .None
+        if opt_str(v) is .Some(val) { cfg.format = val; cfg.format_specified = true }
+        return true
     }
     if k == "right_format" {
-        match v {
-            toml.Value.Str { v: val } => { cfg.right_format = val; cfg.right_format_specified = true }
-            _ => ()
-        }
-        return .None
+        if opt_str(v) is .Some(val) { cfg.right_format = val; cfg.right_format_specified = true }
+        return true
     }
     if k == "continuation_prompt" {
-        match v {
-            toml.Value.Str { v: val } => { cfg.continuation_prompt = val; cfg.continuation_prompt_specified = true }
-            _ => ()
-        }
-        return .None
-    }
-    if k == "add_newline" {
-        match v {
-            toml.Value.Bool { v: val } => { cfg.add_newline = val; cfg.add_newline_specified = true }
-            _ => ()
-        }
-        return .None
-    }
-    if k == "follow_symlinks" {
-        match v {
-            toml.Value.Bool { v: val } => { cfg.follow_symlinks = val; cfg.follow_symlinks_specified = true }
-            _ => ()
-        }
-        return .None
-    }
-    if k == "scan_timeout" || k == "command_timeout" {
-        match v {
-            toml.Value.Int { v: val } if val >= 0 => {
-                if k == "scan_timeout" { cfg.scan_timeout = val.to_u64(); cfg.scan_timeout_specified = true }
-                else { cfg.command_timeout = val.to_u64(); cfg.command_timeout_specified = true }
-            }
-            _ => ()
-        }
-        return .None
+        if opt_str(v) is .Some(val) { cfg.continuation_prompt = val; cfg.continuation_prompt_specified = true }
+        return true
     }
     if k == "palette" {
-        match v {
-            toml.Value.Str { v: val } => { cfg.palette = val; cfg.palette_specified = true }
-            _ => ()
-        }
-        return .None
+        if opt_str(v) is .Some(val) { cfg.palette = val; cfg.palette_specified = true }
+        return true
     }
+    false
+}
+
+priv fn apply_bool_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "add_newline" {
+        if opt_bool(v) is .Some(val) { cfg.add_newline = val; cfg.add_newline_specified = true }
+        return true
+    }
+    if k == "follow_symlinks" {
+        if opt_bool(v) is .Some(val) { cfg.follow_symlinks = val; cfg.follow_symlinks_specified = true }
+        return true
+    }
+    false
+}
+
+priv fn apply_int_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "scan_timeout" {
+        if opt_u64(v) is .Some(val) { cfg.scan_timeout = val; cfg.scan_timeout_specified = true }
+        return true
+    }
+    if k == "command_timeout" {
+        if opt_u64(v) is .Some(val) { cfg.command_timeout = val; cfg.command_timeout_specified = true }
+        return true
+    }
+    false
+}
+
+priv fn apply_table_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
     if k == "palettes" {
         match v {
-            toml.Value.Table { entries: palettes } => parse_palettes(mut cfg, move palettes)
+            toml.Value.Table { entries: palettes } => parse_palettes(mut cfg, palettes)
             _ => ()
         }
-        return .None
+        return true
     }
     if k == "profiles" {
         match v {
-            toml.Value.Table { entries: profs } => parse_profiles(mut cfg, move profs)
+            toml.Value.Table { entries: profs } => parse_profiles(mut cfg, profs)
             _ => ()
         }
-        return .None
+        return true
     }
-    if k == "$$schema" || k.starts_with("__") { return .None }
-    .Some(v)
+    false
 }
 
-priv fn parse_palettes(mut cfg: Config, move palettes: Vec<toml.Entry>) {
-    for p in move palettes {
+priv fn parse_palettes(mut cfg: Config, palettes: Vec<toml.Entry>) {
+    for p in palettes {
         if p.value is toml.Value.Table { entries: colors } {
             let map = Map.new<str, str>()
-            for c in move colors {
+            for c in colors {
                 if c.value is toml.Value.Str { v } { map.insert(c.key.clone(), v.clone()) }
             }
             cfg.palettes.insert(p.key.clone(), map)
@@ -251,15 +269,15 @@ priv fn parse_palettes(mut cfg: Config, move palettes: Vec<toml.Entry>) {
     }
 }
 
-priv fn parse_profiles(mut cfg: Config, move profs: Vec<toml.Entry>) {
-    for p in move profs {
+priv fn parse_profiles(mut cfg: Config, profs: Vec<toml.Entry>) {
+    for p in profs {
         let pkey = p.key.clone()
-        match move p.value {
-            toml.Value.Str { v } => { cfg.profiles.insert(pkey, v) },
+        match p.value {
+            toml.Value.Str { v } => { cfg.profiles.insert(pkey, v.clone()) },
             toml.Value.Table { entries: fields } => {
-                for f in move fields {
+                for f in fields {
                     if f.value is toml.Value.Str { v } {
-                        cfg.profiles.insert("${pkey}.${f.key}", v)
+                        cfg.profiles.insert("${pkey}.${f.key}", v.clone())
                     }
                 }
             }
@@ -294,22 +312,44 @@ priv fn apply_module_table(mut cfg: Config, k: str, move mod_entries: Vec<toml.E
 
 priv fn merge_config(move base: Config, move over: Config, move source: str) -> Config {
     let cfg = base
-    if over.format_specified { cfg.format = over.format; cfg.format_specified = true }
-    if over.right_format_specified { cfg.right_format = over.right_format; cfg.right_format_specified = true }
-    if over.continuation_prompt_specified { cfg.continuation_prompt = over.continuation_prompt; cfg.continuation_prompt_specified = true }
+    merge_format_settings(mut cfg, over)
+    merge_behavior_settings(mut cfg, over)
+    merge_palette_settings(mut cfg, over)
+    merge_profile_settings(mut cfg, over)
+    merge_module_settings(mut cfg, over)
+    cfg.source = source
+    cfg
+}
+
+priv fn merge_format_settings(mut cfg: Config, over: Config) {
+    if over.format_specified { cfg.format = over.format.clone(); cfg.format_specified = true }
+    if over.right_format_specified { cfg.right_format = over.right_format.clone(); cfg.right_format_specified = true }
+    if over.continuation_prompt_specified { cfg.continuation_prompt = over.continuation_prompt.clone(); cfg.continuation_prompt_specified = true }
+}
+
+priv fn merge_behavior_settings(mut cfg: Config, over: Config) {
     if over.add_newline_specified { cfg.add_newline = over.add_newline; cfg.add_newline_specified = true }
     if over.follow_symlinks_specified { cfg.follow_symlinks = over.follow_symlinks; cfg.follow_symlinks_specified = true }
     if over.scan_timeout_specified { cfg.scan_timeout = over.scan_timeout; cfg.scan_timeout_specified = true }
     if over.command_timeout_specified { cfg.command_timeout = over.command_timeout; cfg.command_timeout_specified = true }
-    if over.palette_specified { cfg.palette = over.palette; cfg.palette_specified = true }
+}
+
+priv fn merge_palette_settings(mut cfg: Config, over: Config) {
+    if over.palette_specified { cfg.palette = over.palette.clone(); cfg.palette_specified = true }
     for name in over.palettes.keys_view() {
         let .Some(colors) = over.palettes.get_cloned(name) else { continue }
         cfg.palettes.insert(name.clone(), colors)
     }
+}
+
+priv fn merge_profile_settings(mut cfg: Config, over: Config) {
     for key in over.profiles.keys_view() {
         let .Some(fmt) = over.profiles.get_cloned(key) else { continue }
         cfg.profiles.insert(key.clone(), fmt)
     }
+}
+
+priv fn merge_module_settings(mut cfg: Config, over: Config) {
     for name in over.modules.keys_view() {
         let .Some(m) = over.modules.get_cloned(name) else { continue }
         if cfg.modules.get_cloned(name) is .Some(existing) {
@@ -323,8 +363,6 @@ priv fn merge_config(move base: Config, move over: Config, move source: str) -> 
             cfg.modules.insert(name.clone(), m)
         }
     }
-    cfg.source = source
-    cfg
 }
 
 /// Non-failing minimal config used if even the embedded default cannot parse.

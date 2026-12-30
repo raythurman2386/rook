@@ -172,23 +172,31 @@ pub fn version_token(w: str) -> str {
 
 /// Find the first dotted version token across all lines of tool output.
 pub fn parse_version_output(out: str, allow_plain: bool) -> str {
-    let lines = out.lines()
-    for line in lines {
-        for raw in line.split(" ") {
-            let w = raw.trim()
-            if w.is_empty() { continue }
-            let cleaned = version_token(w)
-            if cleaned.contains(".") && cleaned.len() > 1u64 && cleaned.byte(0u64) != 46u8 {
-                return cleaned
-            }
+    for line in out.lines() {
+        let found = dotted_version_in_line(line)
+        if !found.is_empty() { return found }
+    }
+    if allow_plain { return plain_version_in_output(out) }
+    ""
+}
+
+priv fn dotted_version_in_line(line: str) -> str {
+    for raw in line.split(" ") {
+        let w = raw.trim()
+        if w.is_empty() { continue }
+        let cleaned = version_token(w)
+        if cleaned.contains(".") && cleaned.len() > 1u64 && cleaned.byte(0u64) != 46u8 {
+            return cleaned
         }
     }
-    if allow_plain {
-        for line in out.lines() {
-            for raw in line.split(" ") {
-                let w = raw.trim()
-                if is_all_digits(w) { return w.clone() }
-            }
+    ""
+}
+
+priv fn plain_version_in_output(out: str) -> str {
+    for line in out.lines() {
+        for raw in line.split(" ") {
+            let w = raw.trim()
+            if is_all_digits(w) { return w.clone() }
         }
     }
     ""
@@ -223,30 +231,36 @@ pub fn visible_width(s: str) -> u64 {
     let width = 0u64
     let i = 0u64
     while i < s.len() {
-        let b = s.byte(i)
-        if b == 27u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 91u8 {
-            i += 2u64
-            while i < s.len() {
-                let c = s.byte(i)
-                i += 1u64
-                if c >= 64u8 && c <= 126u8 { break }
-            }
-            continue
-        }
-        // Skip UTF-8 variation selectors (U+FE0E/U+FE0F) and ZWJ (U+200D).
-        if b == 0xEFu8 && i + 2u64 < s.len() && s.byte(i + 1u64) == 0xB8u8 && (s.byte(i + 2u64) == 0x8Eu8 || s.byte(i + 2u64) == 0x8Fu8) {
-            i += 3u64
-            continue
-        }
-        if b == 0xE2u8 && i + 2u64 < s.len() && s.byte(i + 1u64) == 0x80u8 && s.byte(i + 2u64) == 0x8Du8 {
-            i += 3u64
-            continue
-        }
-        // Count UTF-8 lead bytes (and ASCII), skip continuation bytes.
-        if (b & 0xC0u8) != 0x80u8 { width += 1u64 }
+        let skip = ignorable_width_len(s, i)
+        if skip > 0u64 { i += skip; continue }
+        if (s.byte(i) & 0xC0u8) != 0x80u8 { width += 1u64 }
         i += 1u64
     }
     width
+}
+
+/// Length of an ANSI CSI, variation-selector or ZWJ sequence starting at `i` (0 if none).
+priv fn ignorable_width_len(s: str, i: u64) -> u64 {
+    let b = s.byte(i)
+    if b == 27u8 && i + 1u64 < s.len() && s.byte(i + 1u64) == 91u8 {
+        let j = i + 2u64
+        while j < s.len() {
+            let c = s.byte(j)
+            j += 1u64
+            if c >= 64u8 && c <= 126u8 { break }
+        }
+        return j - i
+    }
+    if is_variation_selector(s, i) || is_zero_width_joiner(s, i) { return 3u64 }
+    0u64
+}
+
+priv fn is_variation_selector(s: str, i: u64) -> bool {
+    i + 2u64 < s.len() && s.byte(i) == 0xEFu8 && s.byte(i + 1u64) == 0xB8u8 && (s.byte(i + 2u64) == 0x8Eu8 || s.byte(i + 2u64) == 0x8Fu8)
+}
+
+priv fn is_zero_width_joiner(s: str, i: u64) -> bool {
+    i + 2u64 < s.len() && s.byte(i) == 0xE2u8 && s.byte(i + 1u64) == 0x80u8 && s.byte(i + 2u64) == 0x8Du8
 }
 
 /// Repeat `s` `n` times.
@@ -262,11 +276,14 @@ pub fn format_float_trim(x: f64, decimals: u64) -> str {
     let scale: f64 = if decimals >= 2u64 { 100.0 } else if decimals == 1u64 { 10.0 } else { 1.0 }
     let neg = x < 0.0
     let abs_x = if neg { -x } else { x }
-    let scaled = (abs_x * scale + 0.5).floor()
-    let total = scaled.to_i64()
+    let total = (abs_x * scale + 0.5).floor().to_i64()
     let whole = total / unit
     let frac = total % unit
     let sign = if neg { "-" } else { "" }
+    format_float_body(sign, whole, frac, decimals)
+}
+
+priv fn format_float_body(sign: str, whole: i64, frac: i64, decimals: u64) -> str {
     if decimals >= 2u64 && frac != 0i64 {
         if frac % 10i64 == 0i64 { return "$sign$whole.${frac / 10i64}" }
         return "$sign$whole.${pad2(frac.to_u64())}"

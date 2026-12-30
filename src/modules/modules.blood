@@ -169,6 +169,11 @@ priv fn prompt_state_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
 }
 
 priv fn identity_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
+    if user_host_active(name, ctx, m) { return true }
+    shell_level_active(name, ctx, m)
+}
+
+priv fn user_host_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "username" { return username_shown(ctx, m) }
     if name == "hostname" {
         if ctx.hostname.is_empty() && !matches_env_configured(m, ctx.env) { return false }
@@ -180,6 +185,10 @@ priv fn identity_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
         if m.bool("ssh_only", true) { return ssh_detected(ctx) }
         return true
     }
+    false
+}
+
+priv fn shell_level_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "shlvl" {
         let lvl = Context.get(ctx, "SHLVL") ?? ""
         let n: u64 = (try std.num.parse_u64(lvl)).ok() ?? 0u64
@@ -190,9 +199,12 @@ priv fn identity_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
 }
 
 priv fn vcs_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -> bool {
-    if name == "vcsh" { return !ctx.fact("vcsh_repo").is_empty() }
-    if name == "fossil_branch" { return !ctx.fact("fossil_branch").is_empty() }
-    if name == "fossil_metrics" { return !ctx.fact("fossil_added").is_empty() || !ctx.fact("fossil_deleted").is_empty() }
+    if git_vcs_active(name, ctx, m, det) { return true }
+    if legacy_vcs_active(name, ctx, det) { return true }
+    jj_vcs_active(name, ctx, det)
+}
+
+priv fn git_vcs_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -> bool {
     if name == "git_branch" {
         if m.bool("only_attached", false) && det.branch.is_none() { return false }
         return det.branch.is_some()
@@ -205,14 +217,26 @@ priv fn vcs_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -> 
     if name == "git_state" { return !det.git_state.is_empty() }
     if name == "git_metrics" { return !ctx.fact("git_added").is_empty() || !ctx.fact("git_deleted").is_empty() }
     if name == "git_status" { return det.counts.is_some() }
+    false
+}
+
+priv fn legacy_vcs_active(name: str, ctx: Context, det: Detection) -> bool {
+    if name == "vcsh" { return !ctx.fact("vcsh_repo").is_empty() }
+    if name == "fossil_branch" { return !ctx.fact("fossil_branch").is_empty() }
+    if name == "fossil_metrics" { return !ctx.fact("fossil_added").is_empty() || !ctx.fact("fossil_deleted").is_empty() }
     if name == "hg_branch" { return !ctx.fact("hg_branch").is_empty() }
     if name == "hg_state" { return !ctx.fact("hg_state").is_empty() }
     if name == "pijul_channel" { return !ctx.fact("pijul_channel").is_empty() }
+    if name == "vcs" { return !det.vcs.is_empty() }
+    false
+}
+
+priv fn jj_vcs_active(name: str, ctx: Context, det: Detection) -> bool {
+    let _ = det
     if name == "jj_bookmark" { return !ctx.fact("jj_bookmark").is_empty() }
     if name == "jj_change" { return !ctx.fact("jj_change").is_empty() }
     if name == "jj_metrics" { return !ctx.fact("jj_added").is_empty() || !ctx.fact("jj_deleted").is_empty() }
     if name == "jj_status" { return !ctx.fact("jj_status").is_empty() }
-    if name == "vcs" { return !det.vcs.is_empty() }
     false
 }
 
@@ -221,20 +245,24 @@ priv fn cloud_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -
         if !matches_env_configured(m, ctx.env) && !ModuleConfig.list(m, "detect_env_vars").is_empty() { return false }
         return !ctx.fact("kube_context").is_empty()
     }
-    if name == "nats" { return !ctx.fact("nats_name").is_empty() }
-    if name == "docker_context" {
-        if ctx.fact("docker_context").is_empty() { return false }
-        if m.bool("only_with_files", true) {
-            let hit = if m.has("detect_files") || m.has("detect_extensions") || m.has("detect_folders") {
-                matches_detect(m, det.files, det.folders)
-            } else {
-                let mm = synthetic_detect(m, ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "Dockerfile"], [], [])
-                matches_detect(mm, det.files, det.folders)
-            }
-            return hit
+    if name == "docker_context" { return docker_context_active(ctx, m, det) }
+    if cloud_provider_active(name, ctx, m) { return true }
+    cloud_env_active(name, ctx)
+}
+
+priv fn docker_context_active(ctx: Context, m: ModuleConfig, det: Detection) -> bool {
+    if ctx.fact("docker_context").is_empty() { return false }
+    if m.bool("only_with_files", true) {
+        if m.has("detect_files") || m.has("detect_extensions") || m.has("detect_folders") {
+            return matches_detect(m, det.files, det.folders)
         }
-        return true
+        let mm = synthetic_detect(m, ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "Dockerfile"], [], [])
+        return matches_detect(mm, det.files, det.folders)
     }
+    true
+}
+
+priv fn cloud_provider_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "aws" {
         return m.bool("force_display", false) || !(ctx.fact("aws_profile").is_empty() && ctx.fact("aws_region").is_empty())
     }
@@ -244,15 +272,33 @@ priv fn cloud_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -
     if name == "openstack" { return !ctx.fact("openstack_cloud").is_empty() || !ctx.fact("openstack_project").is_empty() }
     if name == "azure" { return !ctx.fact("azure_subscription").is_empty() || m.bool("force_display", false) }
     if name == "scaleway" { return m.bool("force_display", false) || ctx.fact("scaleway_ready") == "1" }
+    false
+}
+
+priv fn cloud_env_active(name: str, ctx: Context) -> bool {
+    if name == "nats" { return !ctx.fact("nats_name").is_empty() }
     if name == "direnv" { return !ctx.fact("direnv_loaded").is_empty() }
     if name == "pulumi" { return !ctx.fact("pulumi_project").is_empty() }
     false
 }
 
 priv fn environments_active(name: str, ctx: Context, cfg: Config, m: ModuleConfig, det: Detection) -> bool {
+    if env_simple_active(name, ctx) { return true }
+    if conda_pixi_active(name, ctx, cfg, m, det) { return true }
+    false
+}
+
+priv fn env_simple_active(name: str, ctx: Context) -> bool {
     if name == "package" { return !ctx.fact("package_version").is_empty() }
     if name == "guix_shell" { return !ctx.fact("guix_shell").is_empty() }
     if name == "nix_shell" { return !(Context.get(ctx, "IN_NIX_SHELL") ?? "").is_empty() || !(Context.get(ctx, "NIX_SHELL_PHRASE") ?? "").is_empty() }
+    if name == "meson" { return !ctx.fact("meson_project").is_empty() }
+    if name == "spack" { return !ctx.fact("spack_environment").is_empty() }
+    if name == "mise" { return !ctx.fact("mise_health").is_empty() }
+    false
+}
+
+priv fn conda_pixi_active(name: str, ctx: Context, cfg: Config, m: ModuleConfig, det: Detection) -> bool {
     if name == "conda" {
         if !m.has("detect_env_vars") && !m.has("detect_variables") {
             if ctx.env.get("PIXI_ENVIRONMENT_NAME").is_some() { return false }
@@ -261,9 +307,6 @@ priv fn environments_active(name: str, ctx: Context, cfg: Config, m: ModuleConfi
         return !conda_env_name(ctx, m).is_empty() && matches_env(m, ctx.env)
     }
     if name == "pixi" { return tool_detected_with_config("pixi", cfg, det, ctx) && (!(ctx.versions.get_cloned("pixi") ?? "").is_empty() || !(Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? "").is_empty()) }
-    if name == "meson" { return !ctx.fact("meson_project").is_empty() }
-    if name == "spack" { return !ctx.fact("spack_environment").is_empty() }
-    if name == "mise" { return !ctx.fact("mise_health").is_empty() }
     false
 }
 
@@ -346,6 +389,8 @@ fn synthetic_detect(base: ModuleConfig, move files: Vec<str>, move exts: Vec<str
 
 /// Tool detection honoring config overrides of `detect_files` / `detect_extensions` /
 /// `detect_folders` / `detect_env_vars` / `detect_variables`.
+/// Tool detection honoring config overrides of `detect_files` / `detect_extensions` /
+/// `detect_folders` / `detect_env_vars` / `detect_variables`.
 pub fn tool_detected_with_config(name: str, cfg: Config, det: Detection, ctx: Context) -> bool {
     let m = Config.module(cfg, name)
     let use_cfg = m.has("detect_files") || m.has("detect_extensions") || m.has("detect_folders")
@@ -355,16 +400,19 @@ pub fn tool_detected_with_config(name: str, cfg: Config, det: Detection, ctx: Co
         let mm = synthetic_detect(m, tool_files(name), tool_extensions(name), tool_folders(name))
         matches_detect(mm, det.files, det.folders)
     }
-    let env_hit = if m.has("detect_env_vars") || m.has("detect_variables") {
-        matches_env_configured(m, ctx.env)
-    } else {
-        let hit = false
-        for v in tool_env_vars(name) {
-            if ctx.env.get(v).is_some() { hit = true }
-        }
-        hit
+    if file_hit { return true }
+    tool_env_detected(name, cfg, ctx, m)
+}
+
+priv fn tool_env_detected(name: str, cfg: Config, ctx: Context, m: ModuleConfig) -> bool {
+    let _ = cfg
+    if m.has("detect_env_vars") || m.has("detect_variables") {
+        return matches_env_configured(m, ctx.env)
     }
-    file_hit || env_hit
+    for v in tool_env_vars(name) {
+        if ctx.env.get(v).is_some() { return true }
+    }
+    false
 }
 
 /// Display rule for claude_context: hidden flag of the highest threshold <= percent.
@@ -459,21 +507,25 @@ pub fn module_segment(name: str, ctx: Context, cfg: Config, det: Detection, colo
     if !module_active(name, ctx, cfg, det) { return "" }
     let m = Config.module(cfg, name)
     let palette = Config.palette_colors(cfg)
-
-    if name == "line_break" { return "\n" }
-    if name == "character" { return character_segment(ctx, m, palette, color) }
-    if name == "fill" {
-        let style = parse_style(m.str("style", "bold black"), palette)
-        return apply_style(style, m.str("symbol", "."), color)
-    }
-    if name == "vcs" { return vcs_segment(ctx, cfg, det, color) }
-    if name == "env_var" { return env_var_segment(ctx, cfg, color) }
-    if name == "custom" { return custom_segment(ctx, cfg, det, color) }
-
+    if special_segment(name, ctx, cfg, det, color, m, palette) is .Some(seg) { return seg }
     let vars = module_vars(name, ctx, cfg, det, palette)
     let fmt = module_format(m, name, det)
     if fmt.is_empty() { return "" }
     render_format(fmt, vars, palette, color).0
+}
+
+/// Structural and aggregate modules with bespoke segment builders.
+priv fn special_segment(name: str, ctx: Context, cfg: Config, det: Detection, color: bool, m: ModuleConfig, palette: Map<str, str>) -> Option<str> {
+    if name == "line_break" { return .Some("\n") }
+    if name == "character" { return .Some(character_segment(ctx, m, palette, color)) }
+    if name == "fill" {
+        let style = parse_style(m.str("style", "bold black"), palette)
+        return .Some(apply_style(style, m.str("symbol", "."), color))
+    }
+    if name == "vcs" { return .Some(vcs_segment(ctx, cfg, det, color)) }
+    if name == "env_var" { return .Some(env_var_segment(ctx, cfg, color)) }
+    if name == "custom" { return .Some(custom_segment(ctx, cfg, det, color)) }
+    .None
 }
 
 pub fn module_format(m: ModuleConfig, name: str, det: Detection) -> str {
@@ -620,16 +672,20 @@ fn custom_segment(ctx: Context, cfg: Config, det: Detection, color: bool) -> str
     out
 }
 
+priv fn vcs_template(m: ModuleConfig, kind: str) -> str {
+    if kind == "git" { return m.str("git_modules", r#"$git_branch$git_commit$git_state$git_metrics$git_status"#) }
+    if kind == "jj" { return m.str("jj_modules", r#"$jj_bookmark$jj_change$jj_metrics$jj_status"#) }
+    if kind == "hg" { return m.str("hg_modules", r#"$hg_branch$hg_state"#) }
+    if kind == "pijul" { return m.str("pijul_modules", r#"$pijul_channel"#) }
+    if kind == "fossil" { return m.str("fossil_modules", r#"$fossil_branch$fossil_metrics"#) }
+    ""
+}
+
 fn vcs_segment(ctx: Context, cfg: Config, det: Detection, color: bool) -> str {
     let m = Config.module(cfg, "vcs")
     let kind = det.vcs.clone()
     if kind.is_empty() { return "" }
-    let template = if kind == "git" { m.str("git_modules", r#"$git_branch$git_commit$git_state$git_metrics$git_status"#) }
-        else if kind == "jj" { m.str("jj_modules", r#"$jj_bookmark$jj_change$jj_metrics$jj_status"#) }
-        else if kind == "hg" { m.str("hg_modules", r#"$hg_branch$hg_state"#) }
-        else if kind == "pijul" { m.str("pijul_modules", r#"$pijul_channel"#) }
-        else if kind == "fossil" { m.str("fossil_modules", r#"$fossil_branch$fossil_metrics"#) }
-        else { "" }
+    let template = vcs_template(m, kind)
     if template.is_empty() { return "" }
     let out = ""
     for token in template.split("$") {
@@ -700,22 +756,27 @@ priv fn modules_needed(cfg: Config, profile: str, right: bool, continuation: boo
         return out
     }
     if !profile.is_empty() {
-        let direct = cfg.profiles.get_view(profile.clone())
-        let named = cfg.profiles.get_view("${profile}.format")
-        if direct is .Some(fmt) {
-            collect_fmt_modules(fmt, mut out)
-            return out
-        }
-        if named is .Some(fmt) {
-            collect_fmt_modules(fmt, mut out)
-            return out
-        }
-        if profile == "claude-code" {
-            collect_fmt_modules(r#"$claude_model$git_branch$claude_context$claude_cost"#, mut out)
-            return out
-        }
+        if collect_profile_modules(cfg, profile, mut out) { return out }
     }
     let base = if cfg.format.is_empty() { r#"$all"# } else { cfg.format.clone() }
     collect_fmt_modules(base, mut out)
     out
+}
+
+priv fn collect_profile_modules(cfg: Config, profile: str, mut out: Vec<str>) -> bool {
+    let direct = cfg.profiles.get_view(profile.clone())
+    let named = cfg.profiles.get_view("${profile}.format")
+    if direct is .Some(fmt) {
+        collect_fmt_modules(fmt, mut out)
+        return true
+    }
+    if named is .Some(fmt) {
+        collect_fmt_modules(fmt, mut out)
+        return true
+    }
+    if profile == "claude-code" {
+        collect_fmt_modules(r#"$claude_model$git_branch$claude_context$claude_cost"#, mut out)
+        return true
+    }
+    false
 }
