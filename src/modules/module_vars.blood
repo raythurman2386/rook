@@ -6,9 +6,21 @@ namespace rook
 pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette: Map<str, str>) -> Map<str, str> {
     let m = Config.module(cfg, name)
     let vars = Map.new<str, str>()
+    let _ = palette
     vars.insert("style", m.str("style", module_default_style(name)))
     vars.insert("symbol", m.str("symbol", module_default_symbol(name)))
 
+    if core_module_vars(name, ctx, cfg, m, det, mut vars) { return vars }
+    if vcs_module_vars(name, ctx, m, det, mut vars) { return vars }
+    if cloud_module_vars(name, ctx, m, mut vars) { return vars }
+    if environment_module_vars(name, ctx, m, mut vars) { return vars }
+    if claude_module_vars(name, ctx, m, mut vars) { return vars }
+    if is_tool_module(name) { tool_vars(mut vars, m, name, ctx) }
+    vars
+}
+
+/// Layout, identity, prompt-state and direct environment variables.
+priv fn core_module_vars(name: str, ctx: Context, cfg: Config, m: ModuleConfig, det: Detection, mut vars: Map<str, str>) -> bool {
     if name == "status" {
         let sym = if ctx.status == 0u8 { m.str("success_symbol", "") } else { m.str("symbol", "❌") }
         vars.insert("symbol", sym)
@@ -17,25 +29,6 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("hex_status", to_hex_u8(ctx.status))
     } else if name == "directory" {
         directory_vars(mut vars, m, ctx, det)
-    } else if name == "git_branch" {
-        let raw = det.branch.clone() ?? ""
-        let tlen = m.int("truncation_length", 9223372036854775807u64)
-        vars.insert("branch", truncate_start(raw, tlen, m.str("truncation_symbol", "…")))
-        vars.insert("remote_branch", "")
-        vars.insert("symbol", m.str("symbol", module_default_symbol(name)))
-    } else if name == "git_commit" {
-        let hlen = m.int("commit_hash_length", 7u64)
-        let full = det.commit.clone()
-        let hash = if full.len() > hlen && hlen > 0u64 { full[0u64..hlen].clone() } else { full }
-        vars.insert("hash", hash)
-        vars.insert("commit", det.commit.clone())
-        vars.insert("tag", if m.bool("tag_disabled", true) { "" } else { ctx.fact("git_tag") })
-    } else if name == "git_state" {
-        vars.insert("state", git_state_label(det.git_state, m))
-        vars.insert("progress_current", det.git_progress_current.clone())
-        vars.insert("progress_total", det.git_progress_total.clone())
-    } else if name == "git_status" {
-        git_status_vars(mut vars, m, det)
     } else if name == "cmd_duration" {
         let min_time = m.int("min_time", 2000u64)
         let dur = if ctx.duration_ms >= min_time { format_duration(ctx.duration_ms, m.bool("show_milliseconds", false)) } else { "" }
@@ -60,10 +53,47 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("shlvl", Context.get(ctx, "SHLVL") ?? "")
     } else if name == "singularity" {
         vars.insert("env", Context.get(ctx, "SINGULARITY_NAME") ?? ctx.fact("singularity_env"))
-    } else if name == "kubernetes" {
-        kubernetes_vars(mut vars, m, ctx)
-    } else if name == "nats" {
-        vars.insert("name", ctx.fact("nats_name"))
+    } else if name == "os" {
+        let key = ctx.fact("os_key")
+        let syms = m.table("symbols") ?? Map.new<str, str>()
+        vars.insert("symbol", syms.get_cloned(key.clone()) ?? default_os_symbol(key))
+    } else if name == "shell" {
+        vars.insert("indicator", shell_indicator(ctx, m))
+    } else if name == "sudo" {
+        vars.insert("symbol", m.str("symbol", "🧙 "))
+    } else if name == "env_var" {
+        // Only used when the base env_var is rendered directly.
+        let val = env_var_value("env_var", ctx, cfg)
+        vars.insert("env_value", val)
+        vars.insert("symbol", m.str("symbol", "with "))
+        vars.insert("style", m.str("style", "dimmed black"))
+    } else {
+        return false
+    }
+    true
+}
+
+/// Git, Mercurial, Fossil, Pijul, Jujutsu, vcsh and Docker context variables.
+priv fn vcs_module_vars(name: str, ctx: Context, m: ModuleConfig, det: Detection, mut vars: Map<str, str>) -> bool {
+    if name == "git_branch" {
+        let raw = det.branch.clone() ?? ""
+        let tlen = m.int("truncation_length", 9223372036854775807u64)
+        vars.insert("branch", truncate_start(raw, tlen, m.str("truncation_symbol", "…")))
+        vars.insert("remote_branch", "")
+        vars.insert("symbol", m.str("symbol", module_default_symbol(name)))
+    } else if name == "git_commit" {
+        let hlen = m.int("commit_hash_length", 7u64)
+        let full = det.commit.clone()
+        let hash = if full.len() > hlen && hlen > 0u64 { full[0u64..hlen].clone() } else { full }
+        vars.insert("hash", hash)
+        vars.insert("commit", det.commit.clone())
+        vars.insert("tag", if m.bool("tag_disabled", true) { "" } else { ctx.fact("git_tag") })
+    } else if name == "git_state" {
+        vars.insert("state", git_state_label(det.git_state, m))
+        vars.insert("progress_current", det.git_progress_current.clone())
+        vars.insert("progress_total", det.git_progress_total.clone())
+    } else if name == "git_status" {
+        git_status_vars(mut vars, m, det)
     } else if name == "vcsh" {
         vars.insert("repo", ctx.fact("vcsh_repo"))
     } else if name == "fossil_branch" {
@@ -104,34 +134,18 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("all", ctx.fact("jj_status"))
     } else if name == "docker_context" {
         vars.insert("context", ctx.fact("docker_context"))
-    } else if name == "package" {
-        let raw = ctx.fact("package_version")
-        vars.insert("version", format_version(raw, m.str("version_format", r#"v${raw}"#)))
-        vars.insert("raw", raw)
-    } else if name == "nix_shell" {
-        let state = match (Context.get(ctx, "IN_NIX_SHELL") ?? "").clone() {
-            s if s == "pure" => m.str("pure_msg", "pure"),
-            s if s == "impure" => m.str("impure_msg", "impure"),
-            _ => m.str("unknown_msg", ""),
-        }
-        vars.insert("state", state)
-        vars.insert("name", Context.get(ctx, "NIX_SHELL_PHRASE") ?? "")
-    } else if name == "conda" {
-        vars.insert("environment", conda_env_name(ctx, m))
-    } else if name == "pixi" {
-        let raw = ctx.versions.get_cloned("pixi") ?? ""
-        let vf = m.str("version_format", r#"v${raw}"#)
-        vars.insert("version", format_version(raw, vf))
-        vars.insert("environment", Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? ctx.fact("pixi_environment"))
-    } else if name == "meson" {
-        let tlen = m.int("truncation_length", 4294967295u64)
-        vars.insert("project", truncate_start(ctx.fact("meson_project"), tlen, m.str("truncation_symbol", "…")))
-    } else if name == "spack" {
-        let tlen = m.int("truncation_length", 1u64)
-        vars.insert("environment", truncate_env_path(ctx.fact("spack_environment"), tlen))
-    } else if name == "memory_usage" {
-        vars.insert("ram", ctx.fact("memory_ram"))
-        vars.insert("swap", ctx.fact("memory_swap"))
+    } else {
+        return false
+    }
+    true
+}
+
+/// Cloud provider, Kubernetes, NATS, direnv and Pulumi variables.
+priv fn cloud_module_vars(name: str, ctx: Context, m: ModuleConfig, mut vars: Map<str, str>) -> bool {
+    if name == "kubernetes" {
+        kubernetes_vars(mut vars, m, ctx)
+    } else if name == "nats" {
+        vars.insert("name", ctx.fact("nats_name"))
     } else if name == "aws" {
         aws_vars(mut vars, m, ctx)
     } else if name == "gcloud" {
@@ -161,24 +175,60 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         let deny = ctx.fact("direnv_allowed") == "denied"
         vars.insert("allowed", if ctx.fact("direnv_allowed") == "allowed" { m.str("allowed_msg", "allowed") } else if deny { m.str("denied_msg", "denied") } else { m.str("not_allowed_msg", "not allowed") })
         vars.insert("rc_path", ctx.fact("direnv_rc_path"))
+    } else {
+        return false
+    }
+    true
+}
+
+/// Environment managers, manifests, system resources and container state.
+priv fn environment_module_vars(name: str, ctx: Context, m: ModuleConfig, mut vars: Map<str, str>) -> bool {
+    if name == "package" {
+        let raw = ctx.fact("package_version")
+        vars.insert("version", format_version(raw, m.str("version_format", r#"v${raw}"#)))
+        vars.insert("raw", raw)
+    } else if name == "nix_shell" {
+        let state = match (Context.get(ctx, "IN_NIX_SHELL") ?? "").clone() {
+            s if s == "pure" => m.str("pure_msg", "pure"),
+            s if s == "impure" => m.str("impure_msg", "impure"),
+            _ => m.str("unknown_msg", ""),
+        }
+        vars.insert("state", state)
+        vars.insert("name", Context.get(ctx, "NIX_SHELL_PHRASE") ?? "")
+    } else if name == "conda" {
+        vars.insert("environment", conda_env_name(ctx, m))
+    } else if name == "pixi" {
+        let raw = ctx.versions.get_cloned("pixi") ?? ""
+        let vf = m.str("version_format", r#"v${raw}"#)
+        vars.insert("version", format_version(raw, vf))
+        vars.insert("environment", Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? ctx.fact("pixi_environment"))
+    } else if name == "meson" {
+        let tlen = m.int("truncation_length", 4294967295u64)
+        vars.insert("project", truncate_start(ctx.fact("meson_project"), tlen, m.str("truncation_symbol", "…")))
+    } else if name == "spack" {
+        let tlen = m.int("truncation_length", 1u64)
+        vars.insert("environment", truncate_env_path(ctx.fact("spack_environment"), tlen))
+    } else if name == "memory_usage" {
+        vars.insert("ram", ctx.fact("memory_ram"))
+        vars.insert("swap", ctx.fact("memory_swap"))
     } else if name == "mise" {
         let health = if ctx.fact("mise_health") == "unhealthy" { m.str("unhealthy_symbol", "unhealthy") } else { m.str("healthy_symbol", "healthy") }
         vars.insert("health", health)
-    } else if name == "sudo" {
-        vars.insert("symbol", m.str("symbol", "🧙 "))
     } else if name == "battery" {
         battery_vars(mut vars, m, ctx)
     } else if name == "container" {
         vars.insert("name", ctx.fact("container_name"))
     } else if name == "netns" {
         vars.insert("name", ctx.fact("netns_name"))
-    } else if name == "os" {
-        let key = ctx.fact("os_key")
-        let syms = m.table("symbols") ?? Map.new<str, str>()
-        vars.insert("symbol", syms.get_cloned(key.clone()) ?? default_os_symbol(key))
-    } else if name == "shell" {
-        vars.insert("indicator", shell_indicator(ctx, m))
-    } else if name == "claude_context" {
+    } else {
+        return false
+    }
+    true
+}
+
+/// Claude Code statusline module variables.
+priv fn claude_module_vars(name: str, ctx: Context, m: ModuleConfig, mut vars: Map<str, str>) -> bool {
+    if name == "claude_context" {
         claude_context_vars(mut vars, m, ctx)
     } else if name == "claude_cost" {
         let cost = parse_f64_or(ctx.fact("claude_cost"), 0.0)
@@ -186,16 +236,10 @@ pub fn module_vars(name: str, ctx: Context, cfg: Config, det: Detection, palette
         vars.insert("style", claude_cost_display_style(m, cost))
     } else if name == "claude_model" {
         vars.insert("model", claude_model_value(ctx, m))
-    } else if name == "env_var" {
-        // Only used when the base env_var is rendered directly.
-        let val = env_var_value("env_var", ctx, cfg)
-        vars.insert("env_value", val)
-        vars.insert("symbol", m.str("symbol", "with "))
-        vars.insert("style", m.str("style", "dimmed black"))
-    } else if is_tool_module(name) {
-        tool_vars(mut vars, m, name, ctx)
+    } else {
+        return false
     }
-    vars
+    true
 }
 
 fn directory_vars(mut vars: Map<str, str>, m: ModuleConfig, ctx: Context, det: Detection) {
