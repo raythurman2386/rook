@@ -57,20 +57,39 @@ priv fn preset_command(name: str, list: bool, output: str, force: bool) -> u8 ne
 
 priv fn bug_report_command() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let env = env_map()
-    let path = config_path(env)
-    let _ = write_line("rook version: $VERSION")
-    let _ = write_line("config path: $path")
+    let info = BugReportInfo {
+        path: config_path(env)
+        shell_name: env.get("ROOK_SHELL") ?? env.get("SHELL") ?? "unknown"
+        os: read_os_release_line()
+        term: env.get("TERM") ?? "unknown"
+        cols: env.get("COLUMNS") ?? "80"
+    }
     let raw = load_raw_config(env)
-    if raw is .Some(_) { let _ = write_line("config present: yes") } else { let _ = write_line("config present: no") }
-    let shell_name = env.get("ROOK_SHELL") ?? env.get("SHELL") ?? "unknown"
-    let _ = write_line("shell: $shell_name")
-    let os = read_os_release_line()
-    let _ = write_line("os: $os")
-    let term = env.get("TERM") ?? "unknown"
-    let cols = env.get("COLUMNS") ?? "80"
-    let _ = write_line("terminal: $term ($cols cols)")
-    let _ = write_line("modules: ${all_modules().len()}")
+    for line in bug_report_lines(info, raw.is_some(), all_modules().len()) {
+        let _ = write_line(line)
+    }
     0
+}
+
+struct BugReportInfo {
+    path: str
+    shell_name: str
+    os: str
+    term: str
+    cols: str
+}
+
+/// Build the diagnostic lines printed by `rook bug-report` (pure, testable seam).
+pub fn bug_report_lines(info: BugReportInfo, present: bool, module_count: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    lines.push("rook version: $VERSION")
+    lines.push("config path: ${info.path}")
+    lines.push(if present { "config present: yes" } else { "config present: no" })
+    lines.push("shell: ${info.shell_name}")
+    lines.push("os: ${info.os}")
+    lines.push("terminal: ${info.term} (${info.cols} cols)")
+    lines.push("modules: $module_count")
+    lines
 }
 
 priv fn read_os_release_line() -> str needs { std.sys.Fs } {
@@ -83,7 +102,7 @@ priv fn read_quiet_os() -> str needs { std.sys.Fs } {
     r ?? ""
 }
 
-priv fn config_command(key: str, value: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+priv fn config_command(key: str, move value: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let env = env_map()
     let path = config_path(env)
     if key.is_empty() {
@@ -95,13 +114,7 @@ priv fn config_command(key: str, value: str) -> u8 needs { std.sys.Fs, std.sys.S
         let _ = write_line(text)
         return 0
     }
-    let raw = if value == "true" || value == "false" || value.starts_with("'") || value.starts_with("\"") || value.starts_with("[") {
-        value
-    } else if is_ascii_uint(value) {
-        value
-    } else {
-        toml_string_literal(value)
-    }
+    let raw = config_value_raw(move value)
     let exists: bool = (try std.sys.Fs.exists(path)).ok() ?? false
     let raw_opt = load_raw_config(env)
     if exists && raw_opt is .None {
@@ -143,9 +156,7 @@ priv fn toggle_command(name: str, value: str) -> u8 needs { std.sys.Fs, std.sys.
     let env = env_map()
     let path = config_path(env)
     let cfg = load_config(env, .None)
-    let key = if value == "disabled" { "$name.disabled" } else { "$name.$value" }
-    let cur = Config.module(cfg, name).bool("disabled", false)
-    let next_val = if value == "disabled" { if cur { "false" } else { "true" } } else { "true" }
+    let (key, next_val) = toggle_edit(cfg, name, value)
     let exists: bool = (try std.sys.Fs.exists(path)).ok() ?? false
     let raw_opt = load_raw_config(env)
     if exists && raw_opt is .None {
@@ -163,3 +174,20 @@ priv fn toggle_command(name: str, value: str) -> u8 needs { std.sys.Fs, std.sys.
     }
 }
 
+
+/// Normalize a CLI `config KEY VALUE` value into TOML syntax (pure).
+pub fn config_value_raw(move value: str) -> str {
+    if value == "true" || value == "false" || value.starts_with("'") || value.starts_with("\"") || value.starts_with("[") {
+        return value
+    }
+    if is_ascii_uint(value) { return value }
+    toml_string_literal(value)
+}
+
+/// Compute the TOML key and new value for `rook toggle` (pure).
+pub fn toggle_edit(cfg: Config, name: str, value: str) -> (str, str) {
+    let key = if value == "disabled" { "${name}.disabled" } else { "${name}.${value}" }
+    let cur = Config.module(cfg, name).bool("disabled", false)
+    let next_val = if value == "disabled" { if cur { "false" } else { "true" } } else { "true" }
+    (key, next_val)
+}

@@ -78,10 +78,3 @@ pub fn module_descriptor(name: str) -> ModuleDescriptor {
         default_disabled: module_default_disabled(name)
     }
 }
-
-/// One descriptor per registered module, in `MODULE_NAMES` order.
-pub fn module_descriptors() -> Vec<ModuleDescriptor> {
-    let out: Vec<ModuleDescriptor> = []
-    for name in all_modules() { out.push(module_descriptor(name)) }
-    out
-}

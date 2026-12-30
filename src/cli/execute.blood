@@ -52,7 +52,7 @@ priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, s
         CliCommand.Preset { name, list, output, force } => {
             preset_command(name, list, output, force)
         }
-        CliCommand.Config { key, value } => config_command(key, value),
+        CliCommand.Config { key, value } => config_command(key, move value),
         CliCommand.Toggle { name, value } => toggle_command(name, value),
         CliCommand.BugReport => bug_report_command(),
         CliCommand.Explain { props } => explain_command(props),

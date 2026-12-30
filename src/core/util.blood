@@ -41,19 +41,6 @@ pub fn format_clock_utc(now_ms: u64) -> str {
     "${pad2(h)}:${pad2(m)}:${pad2(s)}"
 }
 
-/// 12-hour clock string `h:MM:SS AM/PM` from a Unix millisecond timestamp.
-pub fn format_clock_12h(now_ms: u64) -> str {
-    let secs = now_ms / 1000u64
-    let sod = secs % 86400u64
-    let h24 = sod / 3600u64
-    let m = (sod % 3600u64) / 60u64
-    let s = sod % 60u64
-    let h = h24 % 12u64
-    let h12 = if h == 0u64 { 12u64 } else { h }
-    let ampm = if h24 < 12u64 { "AM" } else { "PM" }
-    "${h12}:${pad2(m)}:${pad2(s)} $ampm"
-}
-
 /// Normalize Starship time formats to directives `std.time.format_civil` understands.
 pub fn normalize_time_format(fmt: str) -> str {
     if fmt.is_empty() { return "%T" }

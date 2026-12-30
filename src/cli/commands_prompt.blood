@@ -80,7 +80,7 @@ priv fn explain_command(move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.
         let w = visible_width(seg)
         let pad_n = if maxw > w { maxw - w } else { 0u64 }
         let pad = repeat_str(" ", pad_n + 3u64)
-        let _ = write_line(" $seg$pad-  ${module_description(names[i].clone())}")
+        let _ = write_line(" $seg$pad-  ${module_descriptor(names[i].clone()).description}")
     }
     0
 }
@@ -113,14 +113,7 @@ priv fn statusline_command(provider: str, move props: Vec<str>) -> u8 needs { st
     let stdin_text: Option<str> = try { Option.Some(std.sys.Stdio.read_all_bytes(1_000_000u64).to_str()?) } catch {
         std.sys.IoError { .. } | std.Malformed { .. } => .None,
     }
-    if stdin_text is .Some(text) && !text.trim().is_empty() {
-        let model = parse_claude_model(text)
-        let cost = parse_claude_cost(text)
-        let ctxp = parse_claude_context(text)
-        if !model.is_empty() { extra.insert("claude_model", model) }
-        if !cost.is_empty() { extra.insert("claude_cost", cost) }
-        if !ctxp.is_empty() { extra.insert("claude_context", ctxp) }
-    }
+    if stdin_text is .Some(text) { merge_statusline_extra(text, mut extra) }
     let cmd = parse_props(move props)
     let d_status: Option<u64> = .None
     let d_dur: Option<u64> = .None
@@ -144,3 +137,15 @@ priv fn statusline_command(provider: str, move props: Vec<str>) -> u8 needs { st
     0
 }
 
+
+/// Extract Claude statusline facts (`claude_model`, `claude_cost`, `claude_context`)
+/// from stdin JSON into `extra` (pure seam for `statusline claude-code`).
+pub fn merge_statusline_extra(text: str, mut extra: Map<str, str>) {
+    if text.trim().is_empty() { return }
+    let model = parse_claude_model(text)
+    let cost = parse_claude_cost(text)
+    let ctxp = parse_claude_context(text)
+    if !model.is_empty() { extra.insert("claude_model", model) }
+    if !cost.is_empty() { extra.insert("claude_cost", cost) }
+    if !ctxp.is_empty() { extra.insert("claude_context", ctxp) }
+}

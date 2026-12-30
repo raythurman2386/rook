@@ -1,0 +1,218 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "format handles unmatched delimiters and literal dollars" {
+    let vars = Map.new<str, str>()
+    vars.insert("a", "x")
+    let pal = Map.new<str, str>()
+    assert render_format("[", vars, pal, false).0 == "["
+    assert render_format("(", vars, pal, false).0 == "("
+    assert render_format("[x](", vars, pal, false).0 == "x("
+    assert render_format("$$ $$1 $${a", vars, pal, false).0 == "$$  x"
+    assert render_format(r#"\*"#, vars, pal, false).0 == "*"
+    assert render_format("$${a}!", vars, pal, false).0 == "x!"
+}
+
+test "format combined conditionals and nested styles" {
+    let vars = Map.new<str, str>()
+    vars.insert("a", "")
+    vars.insert("b", "B")
+    vars.insert("style", "bold red")
+    let pal = Map.new<str, str>()
+    assert render_format("($$combined)", vars, pal, false).0 == "B"
+    let nested = render_format(r#"([$a$b](bold))"#, vars, pal, false)
+    assert nested.0 == "B" && nested.1
+    let hidden = render_format(r#"([$missing](bold))"#, vars, pal, false)
+    assert hidden.0 == "" && !hidden.1
+}
+
+test "config text extraction and TOML literal helpers" {
+    let text = "format = \"$$all\"\nadd_newline = false\n[directory]\nstyle = 'blue'\n[git_branch]\nformat = 'x'\n"
+    assert extract_top_value(text, "format") == "format = \"$$all\""
+    assert extract_top_value(text, "missing") == ""
+    assert extract_top_value(text, "add_newline") == "add_newline = false"
+    assert extract_section(text, "directory") == "[directory]\nstyle = 'blue'\n"
+    assert extract_section(text, "git_branch") == "[git_branch]\nformat = 'x'\n"
+    assert extract_section(text, "missing") == ""
+    assert toml_string_literal("hello") == "k = \"hello\""
+}
+
+test "config parser handles top-level types, palettes, profiles and ignored metadata" {
+    let text = "\"$$schema\" = 'x'\n__meta = 1\nformat = 42\nadd_newline = false\nscan_timeout = 12\ncommand_timeout = 34\nfollow_symlinks = false\npalette = 'night'\n[palettes.night]\nprimary = '#abcdef'\n[profiles]\nfast = '$$directory'\n[profiles.nested]\nformat = '$$rust'\n[env_var]\nvariable = ''\n[env_var.NAME]\nvariable = 'NAME'\n"
+    let cfg = parse_config(text, "<test>")?
+    assert cfg.format == "$$all"
+    assert cfg.add_newline == false
+    assert cfg.scan_timeout == 12u64
+    assert cfg.command_timeout == 34u64
+    assert cfg.follow_symlinks == false
+    assert cfg.palette == "night"
+    assert Config.palette_colors(cfg).get_cloned("primary") == Option.Some("#abcdef")
+    assert cfg.profiles.get_cloned("fast") == Option.Some("$$directory")
+    assert cfg.profiles.get_cloned("nested.format") == Option.Some("$$rust")
+    assert Config.module(cfg, "env_var").str("variable", "x") == ""
+    assert Config.module(cfg, "env_var.NAME").str("variable", "") == "NAME"
+    let bad = parse_config("format = 'x'\nadd_newline = 1\nscan_timeout = -1\n", "<test>")?
+    assert bad.format == "x"
+    assert bad.add_newline == true
+    assert bad.scan_timeout == 30u64
+    let frag = parse_config("right_format = '$$time'\nfollow_symlinks = false\n", "<test>")?
+    assert frag.right_format == "$$time"
+    assert frag.follow_symlinks == false
+}
+
+test "style modifiers, resets and invalid colors" {
+    let pal = Map.new<str, str>()
+    let s = parse_style("dim italic underline blink reversed", pal)
+    assert s.dimmed && s.italic && s.underline && s.blink && s.inverse
+    assert style_prefix(s).starts_with("\x1b[2;3;4;5;7")
+    let r = parse_style("bold red none green", pal)
+    assert !r.bold
+    assert r.fg == Option.Some("green")
+    let u = parse_style("BOLD FG:CYAN", pal)
+    assert u.bold
+    assert u.fg == Option.Some("cyan")
+    let unknown = parse_style("nonsense", pal)
+    assert unknown.is_plain()
+    let big = parse_style("999", pal)
+    assert style_prefix(big).contains("39")
+}
+
+test "CLI parser covers every subcommand family" {
+    match parse_cli([]) {
+        CliCommand.Prompt { .. } => (),
+        _ => assert false,
+    }
+    assert parse_cli(["-h"]) is CliCommand.Help
+    assert parse_cli(["help"]) is CliCommand.Help
+    assert parse_cli(["version"]) is CliCommand.Version
+    assert parse_cli(["-V"]) is CliCommand.Version
+    assert parse_cli(["session"]) is CliCommand.Session
+    assert parse_cli(["time"]) is CliCommand.Time
+    assert parse_cli(["bug-report"]) is CliCommand.BugReport
+    match parse_cli(["init", "--print-full-init", "zsh"]) {
+        CliCommand.Init { shell, full } => assert shell == "zsh" && full,
+        _ => assert false,
+    }
+    match parse_cli(["module", "--list"]) {
+        CliCommand.Module { list, .. } => assert list,
+        _ => assert false,
+    }
+    match parse_cli(["module", "rust", "--path=/tmp/x", "--status", "1"]) {
+        CliCommand.Module { name, path, props, .. } => {
+            assert name == "rust"
+            assert path == Option.Some("/tmp/x")
+            assert props.len() == 3u64
+        }
+        _ => assert false,
+    }
+    match parse_cli(["print-config", "-d", "format", "directory"]) {
+        CliCommand.PrintConfig { default_only, keys } => {
+            assert default_only && keys.len() == 2u64
+        }
+        _ => assert false,
+    }
+    match parse_cli(["explain", "--status", "1"]) {
+        CliCommand.Explain { props } => assert props.len() == 2u64,
+        _ => assert false,
+    }
+    match parse_cli(["timings"]) {
+        CliCommand.Timings { .. } => (),
+        _ => assert false,
+    }
+    match parse_cli(["preset", "--list", "-f", "--output", "/tmp/p"]) {
+        CliCommand.Preset { list, force, output, .. } => {
+            assert list && force && output == "/tmp/p"
+        }
+        _ => assert false,
+    }
+    match parse_cli(["preset", "x", "--output=/tmp/q"]) {
+        CliCommand.Preset { name, output, .. } => assert name == "x" && output == "/tmp/q",
+        _ => assert false,
+    }
+    match parse_cli(["config", "a.b", "value"]) {
+        CliCommand.Config { key, value } => assert key == "a.b" && value == "value",
+        _ => assert false,
+    }
+    match parse_cli(["toggle", "time", "disabled"]) {
+        CliCommand.Toggle { name, value } => assert name == "time" && value == "disabled",
+        _ => assert false,
+    }
+    match parse_cli(["completions", "fish"]) {
+        CliCommand.Completions { shell } => assert shell == "fish",
+        _ => assert false,
+    }
+    match parse_cli(["statusline", "claude-code", "--status=1"]) {
+        CliCommand.Statusline { provider, props } => {
+            assert provider == "claude-code" && props.len() == 1u64
+        }
+        _ => assert false,
+    }
+}
+
+test "CLI prompt flags include aliases, equals forms and passthrough options" {
+    match parse_cli(["prompt", "--profile=work", "--continuation", "--no-color", "--status=4", "--duration", "9", "--execution-time=10", "--jobs=2", "--path=/p", "--shell=zsh", "--keymap=vicmd", "--terminal-width=90", "-P", "--logical-path=/tmp", "--logical-path=/x", "--pipestatus", "0", "--pipestatus=1"]) {
+        CliCommand.Prompt { right, continuation, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color, .. } => {
+            assert !right
+            assert continuation && no_color
+            assert profile == "work"
+            assert status == Option.Some(4)
+            assert duration_ms == Option.Some(9)
+            assert jobs == Option.Some(2)
+            assert path == Option.Some("/p")
+            assert shell == Option.Some("zsh")
+            assert keymap == "vicmd"
+            assert terminal_width == Option.Some(90)
+        }
+        _ => assert false,
+    }
+    match parse_prompt_args(["-P", "--status", "1"], 0u64) {
+        CliCommand.Prompt { status, .. } => assert status == Option.None,
+        _ => assert false,
+    }
+    match parse_cli(["frobnicate"]) {
+        CliCommand.Unknown { cmd } => assert cmd == "frobnicate",
+        _ => assert false,
+    }
+}
+
+test "special parsers cover OS, JSON, INI and manifest forms" {
+    assert parse_os_key("ID=ubuntu\nNAME=\"Ubuntu\"\n") == "Ubuntu"
+    assert parse_os_key("ID=linuxmint\nNAME=\"Linux Mint\"\n") == "Mint"
+    assert parse_os_key("ID=custom\nNAME=\"My Mint\"\n") == "Mint"
+    assert parse_os_key("ID=custom\nID_LIKE=\"debian ubuntu\"\n") == "Debian"
+    assert parse_os_key("ID=custom\nID_LIKE=\"arch\"\n") == "Arch"
+    assert parse_os_key("ID=custom\nID_LIKE=\"fedora\"\n") == "Fedora"
+    assert parse_os_key("ID=custom\nID_LIKE=\"rhel\"\n") == "Fedora"
+    assert parse_os_key("ID=custom\nNAME=\"UnknownOS\"\n") == "Linux"
+    assert parse_os_key("ID=opensuse-tumbleweed\nNAME=\"openSUSE\"\n") == "openSUSE"
+    assert default_os_symbol("Ubuntu") == "🎯 "
+    assert default_os_symbol("Nope") == "❓ "
+    assert strip_quotes(" 'abc' ") == "abc"
+    assert strip_quotes("abc") == "abc"
+    assert find_json_string("{\"name\":\"x\",\"other\":\"name\"}", "name") == "x"
+    assert find_json_number("{\"n\":-12.5,\"m\":3}", "n") == "-12.5"
+    assert json_after_key("{\"other\":\"key\",\"key\":7}", "key", 0u64) is Option.Some(_)
+    assert json_string_at("{\"a\":\"b\"}", 5u64) == "b"
+    assert json_number_at("[123.4]", 1u64) == "123.4"
+    assert json_bool_at("true", 0u64)
+    assert !json_bool_at("fals", 0u64)
+    assert json_is_object_at("{", 0u64)
+    assert !json_is_object_at("[", 0u64)
+    assert find_ini_string("[a]\nkey = 'val'\n", "key") == "val"
+    assert find_ini_string("key: val\n", "key") == "val"
+    assert find_key_colon_quoted("version: \"1.2.3\"", "version") == "1.2.3"
+    assert parse_manifest_version("package.json", "{\"version\":\"2.0.0\"}") == "2.0.0"
+    assert parse_manifest_version("mix.exs", "version: \"0.2.0\"") == "0.2.0"
+    assert parse_manifest_version("pubspec.yaml", "version: 1.2.3\n") == "1.2.3"
+    assert parse_manifest_version("Cargo.toml", "[package]\nversion = \"0.1.0\"\n") == "0.1.0"
+    assert parse_aws_region("[default]\nregion = us-east-1\n", "") == "us-east-1"
+    assert parse_aws_region("[profile work]\nregion = eu-west-1\n", "work") == "eu-west-1"
+    assert parse_claude_model("{\"display_name\":\"Sonnet\"}") == "Sonnet"
+    assert parse_claude_cost("{\"total_cost_usd\":1.5}") == "1.5"
+    assert parse_claude_context("{\"percentage\":30}") == "30"
+    assert parse_pulumi_name("name: proj\n") == "proj"
+    assert parse_pulumi_username("{\"username\":\"alice\"}") == "alice"
+    let (et, eu, est, esf) = parse_meminfo("MemTotal: 100 kB\nMemFree: 200 kB\n")
+    assert et == 100u64 && eu == 0u64 && est == 0u64 && esf == 0u64
+}

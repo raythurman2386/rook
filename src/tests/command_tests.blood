@@ -1,0 +1,92 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+priv fn cfg_cmd(text: str) -> Config {
+    parse_config(text, "<test>") ?? fallback_config()
+}
+
+test "config value normalization keeps literals and quotes strings" {
+    assert config_value_raw("true") == "true"
+    assert config_value_raw("false") == "false"
+    assert config_value_raw("123") == "123"
+    assert config_value_raw("'quoted'") == "'quoted'"
+    assert config_value_raw("\"quoted\"") == "\"quoted\""
+    assert config_value_raw("[1, 2]") == "[1, 2]"
+    assert config_value_raw("plain") == "k = \"plain\""
+    assert config_value_raw("a b") == "k = \"a b\""
+}
+
+test "toggle edit plans disabled flips and custom keys" {
+    let cfg = cfg_cmd("[time]\ndisabled = false\n")
+    let (key1, val1) = toggle_edit(cfg, "time", "disabled")
+    assert key1 == "time.disabled" && val1 == "true"
+    let cfg2 = cfg_cmd("[directory]\ndisabled = true\n")
+    let (key2, val2) = toggle_edit(cfg2, "directory", "disabled")
+    assert key2 == "directory.disabled" && val2 == "false"
+    let (key3, val3) = toggle_edit(cfg, "directory", "truncation_symbol")
+    assert key3 == "directory.truncation_symbol" && val3 == "true"
+}
+
+test "bug report lines are assembled deterministically" {
+    let info = BugReportInfo {
+        path: "/tmp/rook.toml"
+        shell_name: "bash"
+        os: "TestOS"
+        term: "xterm"
+        cols: "120"
+    }
+    let lines = bug_report_lines(info, true, 112u64)
+    assert lines.len() == 7u64
+    assert lines.get_cloned(0u64) == Option.Some("rook version: ${VERSION}")
+    assert lines.get_cloned(1u64) == Option.Some("config path: /tmp/rook.toml")
+    assert lines.get_cloned(2u64) == Option.Some("config present: yes")
+    assert lines.get_cloned(5u64) == Option.Some("terminal: xterm (120 cols)")
+    assert lines.get_cloned(6u64) == Option.Some("modules: 112")
+    let info2 = BugReportInfo {
+        path: "/tmp/x"
+        shell_name: "zsh"
+        os: "unknown"
+        term: "dumb"
+        cols: "80"
+    }
+    assert bug_report_lines(info2, false, 1u64).get_cloned(2u64) == Option.Some("config present: no")
+}
+
+test "statusline JSON merges only present fields" {
+    let m = Map.new<str, str>()
+    merge_statusline_extra("{\"model\":{\"display_name\":\"Sonnet\"},\"cost\":{\"total_cost_usd\":2.5},\"context_window\":{\"used_percentage\":40}}", mut m)
+    assert m.get_cloned("claude_model") == Option.Some("Sonnet")
+    assert m.get_cloned("claude_cost") == Option.Some("2.5")
+    assert m.get_cloned("claude_context") == Option.Some("40")
+    let empty = Map.new<str, str>()
+    merge_statusline_extra("   ", mut empty)
+    assert empty.len() == 0u64
+    let partial = Map.new<str, str>()
+    merge_statusline_extra("{\"model\":{\"id\":\"m\"}}", mut partial)
+    assert partial.len() == 0u64
+}
+
+test "config path precedence follows ROOK, STARSHIP, XDG and HOME" {
+    let e1 = std.sys.EnvMap.empty().set("ROOK_CONFIG", "/r")?.set("STARSHIP_CONFIG", "/s")?
+    assert config_path(e1) == "/r"
+    let e2 = std.sys.EnvMap.empty().set("STARSHIP_CONFIG", "/s")?.set("XDG_CONFIG_HOME", "/x")?
+    assert config_path(e2) == "/s"
+    let e3 = std.sys.EnvMap.empty().set("XDG_CONFIG_HOME", "/x")?.set("HOME", "/h")?
+    assert config_path(e3) == "/x/rook.toml"
+    let e4 = std.sys.EnvMap.empty().set("HOME", "/h")?
+    assert config_path(e4) == "/h/.config/rook.toml"
+}
+
+test "git status format detection" {
+    let off = cfg_cmd("format = \"$$directory$$character\"\n")
+    assert !format_mentions_git_status(off, "", false)
+    let on = cfg_cmd("format = \"$$git_status$$character\"\n")
+    assert format_mentions_git_status(on, "", false)
+    let all = cfg_cmd("format = \"$$all\"\n")
+    assert format_mentions_git_status(all, "", false)
+    let right = cfg_cmd("format = \"$$directory\"\nright_format = \"$$git_status\"\n")
+    assert format_mentions_git_status(right, "", true)
+    let prof = cfg_cmd("format = \"$$directory\"\n[profiles]\nwork.format = \"$$vcs\"\n")
+    assert format_mentions_git_status(prof, "work", false)
+}

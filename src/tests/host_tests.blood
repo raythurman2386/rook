@@ -1,0 +1,52 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "gather text and path helpers" {
+    assert trim_nl("  hi \n") == "hi"
+    assert first_line(" \n  first  \nsecond\n") == "first"
+    assert first_line("\n\n") == ""
+    assert home_join("", "x") == ""
+    assert home_join("/h", "x") == "/h/x"
+    assert home_join("/h/", "x") == "/h/x"
+    assert gib(0u64) == 0u64
+    assert gib(524_288u64) == 1u64
+    assert gib(1_048_576u64) == 1u64
+    assert gib(1_572_864u64) == 2u64
+    assert contains_file(["a", "b"], "b")
+    assert !contains_file(["a", "b"], "c")
+    assert !contains_file([], "a")
+}
+
+test "compiler display names normalize cc and c++ providers" {
+    assert compiler_display_name("rust", "rustc", "rustc 1.0") == "rustc"
+    assert compiler_display_name("c", "cc", "clang version 18") == "clang"
+    assert compiler_display_name("cpp", "c++", "clang version 18") == "clang++"
+    assert compiler_display_name("c", "cc", "gcc (GCC) 13") == "gcc"
+    assert compiler_display_name("cpp", "c++", "Free Software Foundation") == "g++"
+    assert compiler_display_name("c", "cc", "unknown compiler") == "gcc"
+}
+
+test "need_module honors inclusion list and disabled state" {
+    let cfg = parse_config("", "<test>")?
+    let needed: Vec<str> = ["rust", "time"]
+    assert need_module(cfg, needed, "rust")
+    assert !need_module(cfg, needed, "git_branch")
+    assert !need_module(cfg, needed, "time")
+    let on = parse_config("[time]\ndisabled = false\n", "<test>")?
+    assert need_module(on, needed, "time")
+}
+
+test "detection env rules require configured positives and negatives" {
+    let m = ModuleConfig {}
+    m.options.insert("detect_env_vars", toml.Value.Array { items: [toml.Value.Str { v: "ROCKET" }] })
+    let env = std.sys.EnvMap.empty().set("ROCKET", "1")?
+    assert matches_env_configured(m, env)
+    assert !matches_env_configured(m, std.sys.EnvMap.empty())
+    let neg = ModuleConfig {}
+    neg.options.insert("detect_env_vars", toml.Value.Array { items: [toml.Value.Str { v: "!ROCKET" }] })
+    assert matches_env_configured(neg, std.sys.EnvMap.empty())
+    assert !matches_env_configured(neg, env)
+    assert has_env_rule(["!ROCKET"])
+    assert !has_env_rule([])
+}
