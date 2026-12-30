@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Prompt/explain/timings/statusline command handlers (host glue over pure rendering).
+namespace rook
+
+priv fn run_prompt(
+    right: bool,
+    continuation: bool,
+    profile: str,
+    status: Option<u64>,
+    duration_ms: Option<u64>,
+    jobs: Option<u64>,
+    path: Option<str>,
+    shell: Option<str>,
+    keymap: str,
+    terminal_width: Option<u64>,
+    no_color: bool,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let ctx0 = build_context(status, duration_ms, jobs, path, shell, terminal_width, no_color)
+    ctx0.keymap = keymap.clone()
+    let env = env_map()
+    let cfg = load_config(env, .None)
+    let needed = modules_needed(cfg, profile, right, continuation)
+    let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, profile, needed, .None, right)
+    let target = if right {
+        Target.Right
+    } else if continuation {
+        Target.Continuation { name: ctx.shell.clone() }
+    } else if !profile.is_empty() {
+        Target.Profile { name: profile.clone() }
+    } else {
+        Target.Main
+    }
+    let _ = write_str(render_prompt(ctx, cfg, det, target, color))
+    0
+}
+
+priv fn gather_prompt_state(move props: Vec<str>) -> (Context, Config, Detection, bool, str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let cmd = parse_props(move props)
+    match move cmd {
+        CliCommand.Prompt { right, continuation: _, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color } => {
+            let ctx0 = build_context(status, duration_ms, jobs, path, shell, terminal_width, no_color)
+            ctx0.keymap = keymap.clone()
+            let env = env_map()
+            let cfg = load_config(env, .None)
+            let needed = modules_needed(cfg, profile, right, false)
+            let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, profile, needed, .None, right)
+            (ctx, cfg, det, color, profile)
+        }
+        _ => {
+            let ctx0 = build_context(.None, .None, .None, .None, .None, .None, false)
+            let env = env_map()
+            let cfg = load_config(env, .None)
+            let needed = modules_needed(cfg, "", false, false)
+            let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, "", needed, .None, false)
+            (ctx, cfg, det, color, "")
+        }
+    }
+}
+
+priv fn explain_command(move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let (ctx, cfg, det, color, _profile) = gather_prompt_state(move props)
+    let _ = write_line("")
+    let _ = write_line(" Here's a breakdown of your prompt:")
+    let names: Vec<str> = []
+    let segs: Vec<str> = []
+    let maxw = 0u64
+    for name in all_order_modules() {
+        if !module_active(name, ctx, cfg, det) { continue }
+        if name == "line_break" { continue }
+        let seg = module_segment(name, ctx, cfg, det, color)
+        if seg.is_empty() { continue }
+        let w = visible_width(seg)
+        if w > maxw { maxw = w }
+        names.push(name.clone())
+        segs.push(seg)
+    }
+    for i in 0..names.len() {
+        let seg = segs[i].clone()
+        let w = visible_width(seg)
+        let pad_n = if maxw > w { maxw - w } else { 0u64 }
+        let pad = repeat_str(" ", pad_n + 3u64)
+        let _ = write_line(" $seg$pad-  ${module_description(names[i].clone())}")
+    }
+    0
+}
+
+priv fn timings_command(move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    let (ctx, cfg, det, color, _profile) = gather_prompt_state(move props)
+    let _ = write_line("")
+    let _ = write_line(" Here are the timings of modules in your prompt (>=1ms or output):")
+    for name in all_order_modules() {
+        if !module_active(name, ctx, cfg, det) { continue }
+        let t0 = std.sys.Clock.now()
+        let seg = module_segment(name, ctx, cfg, det, color)
+        let t1 = std.sys.Clock.now()
+        if seg.is_empty() { continue }
+        let us = if t1 >= t0 { (t1 - t0) / 1000u64 } else { 0u64 }
+        let tstr = if us >= 1000u64 { "${us / 1000u64}ms" } else if us == 0u64 { "<1ms" } else { "${us}us" }
+        let escaped = seg.replace("\n", "\\n")
+        let _ = write_line(" $name  -  $tstr  -   \"$escaped\"")
+    }
+    0
+}
+
+priv fn statusline_command(provider: str, move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if provider != "claude-code" {
+        warn_err("rook: unsupported statusline provider '$provider' (supported: claude-code)")
+        return 2
+    }
+    let extra = Map.new<str, str>()
+    // Read optional Claude Code statusline JSON from stdin.
+    let stdin_text: Option<str> = try { Option.Some(std.sys.Stdio.read_all_bytes(1_000_000u64).to_str()?) } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => .None,
+    }
+    if stdin_text is .Some(text) && !text.trim().is_empty() {
+        let model = parse_claude_model(text)
+        let cost = parse_claude_cost(text)
+        let ctxp = parse_claude_context(text)
+        if !model.is_empty() { extra.insert("claude_model", model) }
+        if !cost.is_empty() { extra.insert("claude_cost", cost) }
+        if !ctxp.is_empty() { extra.insert("claude_context", ctxp) }
+    }
+    let cmd = parse_props(move props)
+    let d_status: Option<u64> = .None
+    let d_dur: Option<u64> = .None
+    let d_jobs: Option<u64> = .None
+    let d_path: Option<str> = .None
+    let d_shell: Option<str> = .None
+    let d_tw: Option<u64> = .None
+    let (right, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color) = match move cmd {
+        CliCommand.Prompt { right, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color, .. } =>
+            (right, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color),
+        _ => (false, "", d_status, d_dur, d_jobs, d_path, d_shell, "", d_tw, false),
+    }
+    let chosen = if profile.is_empty() { "claude-code" } else { profile };
+    let ctx0 = build_context(status, duration_ms, jobs, path, shell, terminal_width, no_color)
+    ctx0.keymap = keymap.clone()
+    let env = env_map()
+    let cfg = load_config(env, .None)
+    let needed = modules_needed(cfg, chosen.clone(), false, false)
+    let (ctx, cfg, det, color) = complete_context(ctx0, move cfg, chosen.clone(), needed, .Some(extra), right)
+    let _ = write_str(render_prompt_raw(ctx, cfg, det, Target.Profile { name: chosen }, color))
+    0
+}
+

@@ -345,3 +345,38 @@ pub fn fallback_config() -> Config {
         source: "<fallback>"
     }
 }
+
+/// Format a value as a TOML string literal (falls back to single quotes).
+pub fn toml_string_literal(s: str) -> str {
+    let fallback = "'$s'"
+    toml.set_string_with("k = ''", "k", s, toml.Spec.V1_1) ?? fallback
+}
+
+/// Extract the first top-level `key = ...` line from TOML text.
+pub fn extract_top_value(text: str, key: str) -> str {
+    for line in text.lines() {
+        let t = line.trim().clone()
+        if t.starts_with(key) {
+            let rest = t[key.len()..t.len()].trim().clone()
+            if rest.starts_with("=") { return line.clone() }
+        }
+    }
+    ""
+}
+
+/// Extract a `[section]` block (header + body) from TOML text.
+pub fn extract_section(text: str, key: str) -> str {
+    let header = "[$key]"
+    let out = ""
+    let inside = false
+    for line in text.lines() {
+        let t = line.trim().clone()
+        if t == header { inside = true; out.push(line); out.push("\n"); continue }
+        if inside {
+            if t.starts_with("[") && t.ends_with("]") { break }
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}

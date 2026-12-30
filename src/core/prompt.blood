@@ -135,3 +135,13 @@ pub fn render_with_fill(fmt: str, vars: Map<str, str>, palette: Map<str, str>, c
     out.push(suffix)
     out
 }
+
+/// True when the active format(s) reference git_status/vcs/git_metrics or `$all`.
+pub fn format_mentions_git_status(cfg: Config, profile: str, right: bool) -> bool {
+    if module_disabled(cfg, "git_status") && module_disabled(cfg, "vcs") { return false }
+    let pfmt = if profile.is_empty() { "" } else { cfg.profiles.get_cloned("${profile}.format") ?? "" }
+    for f in [cfg.format.clone(), cfg.right_format.clone(), pfmt] {
+        if f.contains("git_status") || f.contains("vcs") || f.contains("$$all") || f.contains("git_metrics") { return true }
+    }
+    right && cfg.right_format.contains("git_status")
+}

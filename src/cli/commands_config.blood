@@ -1,0 +1,165 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Config, preset, bug-report and toggle command handlers (file I/O lives here).
+namespace rook
+
+priv fn print_config_command(default_only: bool, keys: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let env = env_map()
+    let text = if default_only { DEFAULT_PRINT_CONFIG } else { load_raw_config(env) ?? DEFAULT_PRINT_CONFIG }
+    if keys.is_empty() {
+        let _ = write_str(text)
+        if !text.ends_with("\n") { let _ = write_str("\n") }
+        return 0
+    }
+    for key in keys {
+        if key == "format" || key == "right_format" || key == "continuation_prompt" || key == "add_newline" || key == "scan_timeout" || key == "command_timeout" || key == "palette" || key == "follow_symlinks" {
+            let mut_val = extract_top_value(text, key)
+            if mut_val.is_empty() && !default_only { mut_val = extract_top_value(DEFAULT_PRINT_CONFIG, key) }
+            if !mut_val.is_empty() { let _ = write_line(mut_val) }
+        } else if !key.starts_with("$") {
+            let mut_sec = extract_section(text, key)
+            if mut_sec.is_empty() && !default_only { mut_sec = extract_section(DEFAULT_PRINT_CONFIG, key) }
+            if !mut_sec.is_empty() { let _ = write_str(mut_sec); let _ = write_str("\n") }
+        }
+    }
+    0
+}
+
+priv fn preset_command(name: str, list: bool, output: str, force: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if list {
+        for n in preset_names() { let _ = write_line(n) }
+        return 0
+    }
+    if name.is_empty() {
+        warn_err("rook: preset name required (or --list)")
+        return 2
+    }
+    match preset_text(name) {
+        .Some(text) => {
+            if output.is_empty() {
+                let _ = write_str(text)
+                0
+            } else {
+                let exists: bool = (try std.sys.Fs.exists(output)).ok() ?? false
+                if exists && !force {
+                    warn_err("rook: '$output' already exists (use --force to overwrite)")
+                    return 1
+                }
+                write_config_file(output, text)
+            }
+        }
+        .None => {
+            warn_err("rook: unknown preset '$name' (use `rook preset --list`)")
+            1
+        }
+    }
+}
+
+priv fn bug_report_command() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let env = env_map()
+    let path = config_path(env)
+    let _ = write_line("rook version: $VERSION")
+    let _ = write_line("config path: $path")
+    let raw = load_raw_config(env)
+    if raw is .Some(_) { let _ = write_line("config present: yes") } else { let _ = write_line("config present: no") }
+    let shell_name = env.get("ROOK_SHELL") ?? env.get("SHELL") ?? "unknown"
+    let _ = write_line("shell: $shell_name")
+    let os = read_os_release_line()
+    let _ = write_line("os: $os")
+    let term = env.get("TERM") ?? "unknown"
+    let cols = env.get("COLUMNS") ?? "80"
+    let _ = write_line("terminal: $term ($cols cols)")
+    let _ = write_line("modules: ${all_modules().len()}")
+    0
+}
+
+priv fn read_os_release_line() -> str needs { std.sys.Fs } {
+    let line = find_ini_string(read_quiet_os(), "PRETTY_NAME")
+    if line.is_empty() { "unknown" } else { line }
+}
+
+priv fn read_quiet_os() -> str needs { std.sys.Fs } {
+    let r: Option<str> = (try std.sys.Fs.read_text("/etc/os-release")).ok()
+    r ?? ""
+}
+
+priv fn config_command(key: str, value: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let env = env_map()
+    let path = config_path(env)
+    if key.is_empty() {
+        let _ = write_line(path)
+        return 0
+    }
+    if value.is_empty() {
+        let text = load_raw_config(env) ?? DEFAULT_CONFIG.clone()
+        let _ = write_line(text)
+        return 0
+    }
+    let raw = if value == "true" || value == "false" || value.starts_with("'") || value.starts_with("\"") || value.starts_with("[") {
+        value
+    } else if is_ascii_uint(value) {
+        value
+    } else {
+        toml_string_literal(value)
+    }
+    let exists: bool = (try std.sys.Fs.exists(path)).ok() ?? false
+    let raw_opt = load_raw_config(env)
+    if exists && raw_opt is .None {
+        warn_err("rook: could not read existing config '$path'; refusing to overwrite")
+        return 1
+    }
+    let current = raw_opt ?? DEFAULT_CONFIG.clone()
+    let updated: Result<str, toml.EditError> = try toml.set_value(current, key, raw)
+    match updated {
+        .Ok(next) => write_config_file(path, next),
+        .Err(e) => {
+            warn_err("rook: config edit failed: $e")
+            1
+        }
+    }
+}
+
+priv fn write_config_file(path: str, text: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let dir = std.path.parent(path) ?? ""
+    if !dir.is_empty() {
+        let made: bool = try { std.sys.Fs.make_dir_all(dir)?; true } catch { std.sys.IoError { .. } => false }
+        if !made { warn_err("rook: could not create config directory '$dir'") }
+    }
+    let bytes = std.bytes.of_str(text)
+    try { std.sys.Fs.write_atomic(path, bytes.view_of())? } catch {
+        std.sys.IoError { kind, path: p } => {
+            warn_err("rook: cannot write config '$p': $kind")
+            return 1
+        }
+    }
+    0
+}
+
+priv fn toggle_command(name: str, value: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    if name.is_empty() {
+        warn_err("rook: toggle requires a module name")
+        return 2
+    }
+    let env = env_map()
+    let path = config_path(env)
+    let cfg = load_config(env, .None)
+    let key = if value == "disabled" { "$name.disabled" } else { "$name.$value" }
+    let cur = Config.module(cfg, name).bool("disabled", false)
+    let next_val = if value == "disabled" { if cur { "false" } else { "true" } } else { "true" }
+    let exists: bool = (try std.sys.Fs.exists(path)).ok() ?? false
+    let raw_opt = load_raw_config(env)
+    if exists && raw_opt is .None {
+        warn_err("rook: could not read existing config '$path'; refusing to overwrite")
+        return 1
+    }
+    let current = raw_opt ?? DEFAULT_CONFIG.clone()
+    let updated: Result<str, toml.EditError> = try toml.set_value(current, key, next_val)
+    match updated {
+        .Ok(next) => write_config_file(path, next),
+        .Err(e) => {
+            warn_err("rook: toggle failed: $e")
+            1
+        }
+    }
+}
+

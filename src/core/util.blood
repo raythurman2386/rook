@@ -291,3 +291,37 @@ pub fn format_float_trim(x: f64, decimals: u64) -> str {
     if decimals == 1u64 && frac != 0i64 { return "$sign$whole.$frac" }
     "$sign$whole"
 }
+
+/// Convert `HH:MM:SS` to Starship's 12-hour `h:MM:SS AM/PM` form.
+pub fn format_hms_12h(hms: str) -> str {
+    if hms.len() < 8u64 { return hms.clone() }
+    let h24 = (try std.num.parse_u64(hms[0u64..2u64])).ok() ?? 0u64
+    let rest = hms[2u64..hms.len()].clone()
+    let h = h24 % 12u64
+    let h12 = if h == 0u64 { 12u64 } else { h }
+    let ampm = if h24 < 12u64 { "AM" } else { "PM" }
+    "${h12}$rest $ampm"
+}
+
+/// Deterministic 16-character session key derived from a seed.
+pub fn session_key(seed: u64) -> str {
+    let x = seed % 4_000_000_000u64 + 1u64
+    let alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    let out = ""
+    for _ in 0..16 {
+        x = (x * 1_103_515_245u64 + 12_345u64) % 4_294_967_296u64
+        let idx = (x / 65_536u64) % 62u64
+        out.push(alphabet[idx..idx + 1u64])
+    }
+    out
+}
+
+/// True when `s` is non-empty and contains only ASCII decimal digits.
+pub fn is_ascii_uint(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+    }
+    true
+}
