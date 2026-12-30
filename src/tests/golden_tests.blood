@@ -1,0 +1,31 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+priv fn golden_cfg() -> Config {
+    parse_config("", "<golden>") ?? fallback_config()
+}
+
+test "golden default prompt and targets match baseline output" {
+    let cfg = golden_cfg()
+    let ctx = Context.default()
+    ctx.cwd = "/home/user/proj"
+    ctx.shell = "bash"
+    let det = Detection.empty()
+    assert render_prompt(ctx, cfg, det, Target.Main, false) == "\n~/proj \n❯ "
+    assert render_prompt(ctx, cfg, det, Target.Continuation { name: "bash" }, false) == "∙ "
+    assert render_prompt(ctx, cfg, det, Target.Right, false) == ""
+    ctx.status = 1
+    ctx.duration_ms = 2500
+    ctx.jobs = 2
+    assert render_prompt(ctx, cfg, det, Target.Main, false) == "\n~/proj took 2s \n✦2 ❯ "
+}
+
+test "golden colored bash prompt wraps ANSI with non-printing markers" {
+    let cfg = golden_cfg()
+    let ctx = Context.default()
+    ctx.cwd = "/home/user/proj"
+    ctx.shell = "bash"
+    let out = render_prompt(ctx, cfg, Detection.empty(), Target.Main, true)
+    assert out == "\n\\[\x1b[1;36m\\]~/proj\\[\x1b[0m\\] \n\\[\x1b[1;32m\\]❯\\[\x1b[0m\\] "
+}

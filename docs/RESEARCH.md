@@ -53,15 +53,15 @@ Language details worth remembering:
 
 | Starship concept | Rook implementation | Files |
 |---|---|---|
-| Context + CLI properties | Pure `Context` (env snapshot, cwd, status, duration, jobs, versions, facts) | `context.blood`, `main.blood` |
-| Module registry | `MODULE_NAMES` (112), `ALL_ORDER` (103), `module_active`, `module_segment` | `modules.blood`, `module_vars.blood` |
-| Language/tool modules | 54 tool specs (commands, detection, symbol/style/format) | `tools.blood`, `gather.blood` |
-| Special modules | Defaults + pure parsers (kubeconfig, AWS, gcloud, Azure, Scaleway, direnv JSON, OS release, meminfo, manifests, …) | `specials.blood`, `gather.blood` |
-| Format/style engines | Recursive-descent format renderer; style parser; `wrap_escapes` | `format.blood`, `style.blood` |
-| Config | TOML parse/overlay, runtime defaults + Starship computed default for printing | `config.blood` |
-| Presets | 12 Starship preset TOMLs (byte-for-byte) + `grok-day` and `grok-night` | `presets.blood` |
-| CLI | `prompt`, `init` (10 shells), `module`, `print-config`, `explain`, `timings`, `preset`, `config`, `toggle`, `session`, `completions`, `statusline`, `bug-report`, `time` | `cli.blood`, `init_scripts.blood`, `main.blood` |
-| Performance | Needed-module analysis, lazy git status scan, rust man-page fast path, minimal runtime config | `modules.blood`, `gather.blood`, `config.blood` |
+| Context + CLI properties | Pure `Context` (env snapshot, cwd, status, duration, jobs, versions, facts) | `core/context.blood`, `host/runtime.blood`, `main.blood` |
+| Module registry | `MODULE_NAMES` (112), `ALL_ORDER` (103), category descriptors, `module_active`, `module_segment` | `modules/modules.blood`, `modules/descriptor.blood`, `modules/module_vars.blood` |
+| Language/tool modules | 54 tool metadata specs (commands, detection, symbol/style/format) | `data/tool_metadata.blood`, `modules/tools.blood`, `host/gather.blood` |
+| Special modules | Metadata + pure parsers (kubeconfig, AWS, gcloud, Azure, Scaleway, direnv JSON, OS release, meminfo, manifests, …) | `data/module_metadata.blood`, `modules/specials.blood`, `host/gather.blood` |
+| Format/style engines | Recursive-descent format renderer; style parser; `wrap_escapes` | `core/format.blood`, `core/style.blood` |
+| Config | TOML parse/overlay, runtime defaults + Starship computed default data | `config/config.blood`, `data/default_config.blood` |
+| Presets | 12 Starship preset TOMLs (byte-for-byte) + `grok-day` and `grok-night` | `data/presets.blood`, `data/presets/*.blood` |
+| CLI | `prompt`, `init` (10 shells), `module`, `print-config`, `explain`, `timings`, `preset`, `config`, `toggle`, `session`, `completions`, `statusline`, `bug-report`, `time` | `cli/cli.blood`, `cli/execute.blood`, `cli/commands_*.blood`, `shell/init_scripts.blood` |
+| Performance | Needed-module analysis, lazy git status scan, rust man-page fast path, minimal runtime config | `modules/modules.blood`, `host/gather.blood`, `config/config.blood` |
 
 Measured against Starship v1.28.1 (median of 50 process runs): 1.45 ms vs 2.26 ms in a plain
 directory, 1.55 ms vs 4.30 ms directory-only in a Git repo, 3.32 ms vs 6.32 ms with Git status,

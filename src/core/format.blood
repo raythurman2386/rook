@@ -112,9 +112,6 @@ priv fn span_next(span: VarSpan, fmt: str, stop: u64) -> u64 {
     if span.braced && span.end < stop && fmt.byte(span.end) == 125u8 { span.end + 1u64 } else { span.end }
 }
 
-priv fn has_nonempty_a(vars: Map<str, str>) -> bool {
-    !(vars.get_cloned("a") ?? "").is_empty()
-}
 
 /// Render a `[...]` text group with its optional `(style)` suffix at `i`.
 priv fn render_text_group(
