@@ -27,104 +27,130 @@ priv fn render_into(
     let i = start
     while i < stop {
         let b = fmt.byte(i)
-        if b == 92u8 && i + 1u64 < stop {
-            let nb = fmt.byte(i + 1u64)
-            if nb < 128u8 {
-                out.push_byte(nb)
-                i = i + 2u64
-            } else {
-                let width = utf8_width(nb)
-                let end_k = if i + 1u64 + width < stop { i + 1u64 + width } else { stop }
-                for k in i + 1u64..end_k {
-                    out.push_byte(fmt.byte(k))
-                }
-                i = end_k
-            }
+        if b == 92u8 {
+            i = push_escaped(fmt, i, stop, mut out)
             continue
         }
-        if b == 93u8 || b == 41u8 {
-            // Unmatched close delimiter ends this nested block.
-            break
-        }
+        if b == 93u8 || b == 41u8 { break }
         if b == 36u8 {
-            // A `$` variable, with optional `${...}` braces.
-            let name_start = i + 1u64
-            let braced = name_start < stop && fmt.byte(name_start) == 123u8
-            let j = if braced { name_start + 1u64 } else { name_start }
-            let end = j
-            while end < stop && is_var_byte(fmt.byte(end)) {
-                end += 1u64
-            }
-            if end == j {
-                out.push_byte(36u8)
-                i = name_start
-                continue
-            }
-            let name = fmt[j..end].clone()
-            let next = if braced && end < stop && fmt.byte(end) == 125u8 { end + 1u64 } else { end }
-            if name == "combined" {
-                let a = vars.get_cloned("a") ?? ""
-                let b = vars.get_cloned("b") ?? ""
-                if !a.is_empty() || !b.is_empty() { had = true }
-                out.push_str(a)
-                out.push_str(b)
-            } else {
-                let val = vars.get_cloned(name) ?? ""
-                if !val.is_empty() { had = true }
-                out.push_str(val)
-            }
-            i = next
+            let (next_i, has_content) = render_variable(fmt, i, stop, vars, mut out)
+            if has_content { had = true }
+            i = next_i
             continue
         }
         if b == 91u8 {
-            // Text group `[...]` optionally followed by `(style)`.
-            let .Some(close) = find_match(fmt, i, stop, 91u8, 93u8) else {
-                out.push_byte(91u8)
-                i += 1u64
-                continue
-            }
-            let inner = render_into(fmt, i + 1u64, close, vars, palette, color, std.bytes.Bytes.new())
-            let style_spec = ""
-            if close + 1u64 < stop && fmt.byte(close + 1u64) == 40u8 {
-                let .Some(v) = find_match(fmt, close + 1u64, stop, 40u8, 41u8) else {
-                    i = close + 1u64
-                    let text = inner.0.to_str() ?? ""
-                    out.push_str(text)
-                    if inner.1 { had = true }
-                    continue
-                }
-                style_spec = fmt[close + 2u64..v].clone()
-                i = v + 1u64
-            } else {
-                i = close + 1u64
-            }
-            let text = inner.0.to_str() ?? ""
-            let resolved_spec = resolve_style_vars(style_spec, vars)
-            let style = parse_style(resolved_spec, palette)
-            out.push_str(apply_style(style, move text, color))
-            if inner.1 { had = true }
+            let (next_i, has_content) = render_text_group(fmt, i, stop, vars, palette, color, mut out)
+            if has_content { had = true }
+            i = next_i
             continue
         }
         if b == 40u8 {
-            // Conditional group `(...)`: shown only when some variable inside has content.
-            let .Some(close) = find_match(fmt, i, stop, 40u8, 41u8) else {
-                out.push_byte(40u8)
-                i += 1u64
-                continue
-            }
-            let inner = render_into(fmt, i + 1u64, close, vars, palette, color, std.bytes.Bytes.new())
-            if inner.1 {
-                let text = inner.0.to_str() ?? ""
-                out.push_str(text)
-                had = true
-            }
-            i = close + 1u64
+            let (next_i, has_content) = render_conditional(fmt, i, stop, vars, palette, color, mut out)
+            if has_content { had = true }
+            i = next_i
             continue
         }
         out.push_byte(b)
         i += 1u64
     }
     (out, had, i)
+}
+
+/// Emit the byte(s) escaped by a backslash at `i`; returns the next index.
+priv fn push_escaped(fmt: str, i: u64, stop: u64, mut out: std.bytes.Bytes) -> u64 {
+    if i + 1u64 >= stop { return i + 1u64 }
+    let nb = fmt.byte(i + 1u64)
+    if nb < 128u8 {
+        out.push_byte(nb)
+        return i + 2u64
+    }
+    let width = utf8_width(nb)
+    let end_k = if i + 1u64 + width < stop { i + 1u64 + width } else { stop }
+    for k in i + 1u64..end_k { out.push_byte(fmt.byte(k)) }
+    end_k
+}
+
+/// Expand a `$name` / `${name}` / `$combined` reference at `i`.
+priv fn render_variable(fmt: str, i: u64, stop: u64, vars: Map<str, str>, mut out: std.bytes.Bytes) -> (u64, bool) {
+    let name_start = i + 1u64
+    let braced = name_start < stop && fmt.byte(name_start) == 123u8
+    let j = if braced { name_start + 1u64 } else { name_start }
+    let end = j
+    while end < stop && is_var_byte(fmt.byte(end)) { end += 1u64 }
+    if end == j {
+        out.push_byte(36u8)
+        return (name_start, false)
+    }
+    let name = fmt[j..end].clone()
+    let next = if braced && end < stop && fmt.byte(end) == 125u8 { end + 1u64 } else { end }
+    if name == "combined" {
+        let a = vars.get_cloned("a") ?? ""
+        let b = vars.get_cloned("b") ?? ""
+        out.push_str(a)
+        out.push_str(b)
+        return (next, !b.is_empty() || has_nonempty_a(vars))
+    }
+    let val = vars.get_cloned(name) ?? ""
+    out.push_str(val)
+    (next, !val.is_empty())
+}
+
+priv fn has_nonempty_a(vars: Map<str, str>) -> bool {
+    !(vars.get_cloned("a") ?? "").is_empty()
+}
+
+/// Render a `[...]` text group with its optional `(style)` suffix at `i`.
+priv fn render_text_group(
+    fmt: str,
+    i: u64,
+    stop: u64,
+    vars: Map<str, str>,
+    palette: Map<str, str>,
+    color: bool,
+    mut out: std.bytes.Bytes,
+) -> (u64, bool) {
+    let .Some(close) = find_match(fmt, i, stop, 91u8, 93u8) else {
+        out.push_byte(91u8)
+        return (i + 1u64, false)
+    }
+    let inner = render_into(fmt, i + 1u64, close, vars, palette, color, std.bytes.Bytes.new())
+    let text = inner.0.to_str() ?? ""
+    let style_spec = ""
+    let next_i = close + 1u64
+    if close + 1u64 < stop && fmt.byte(close + 1u64) == 40u8 {
+        let .Some(v) = find_match(fmt, close + 1u64, stop, 40u8, 41u8) else {
+            out.push_str(text)
+            return (close + 1u64, inner.1)
+        }
+        style_spec = fmt[close + 2u64..v].clone()
+        next_i = v + 1u64
+    }
+    let resolved_spec = resolve_style_vars(style_spec, vars)
+    let style = parse_style(resolved_spec, palette)
+    out.push_str(apply_style(style, move text, color))
+    (next_i, inner.1)
+}
+
+/// Render a `(...)` conditional group at `i`.
+priv fn render_conditional(
+    fmt: str,
+    i: u64,
+    stop: u64,
+    vars: Map<str, str>,
+    palette: Map<str, str>,
+    color: bool,
+    mut out: std.bytes.Bytes,
+) -> (u64, bool) {
+    let .Some(close) = find_match(fmt, i, stop, 40u8, 41u8) else {
+        out.push_byte(40u8)
+        return (i + 1u64, false)
+    }
+    let inner = render_into(fmt, i + 1u64, close, vars, palette, color, std.bytes.Bytes.new())
+    if inner.1 {
+        out.push_str(inner.0.to_str() ?? "")
+        return (close + 1u64, true)
+    }
+    (close + 1u64, false)
 }
 
 priv fn resolve_style_vars(spec: str, vars: Map<str, str>) -> str {

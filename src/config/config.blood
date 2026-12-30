@@ -154,81 +154,9 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
         toml.Value.Table { entries } => {
             for e in move entries {
                 let k = e.key
-                if k == "format" {
-                    if e.value is toml.Value.Str { v } { cfg.format = v; cfg.format_specified = true }
-                } else if k == "right_format" {
-                    if e.value is toml.Value.Str { v } { cfg.right_format = v; cfg.right_format_specified = true }
-                } else if k == "continuation_prompt" {
-                    if e.value is toml.Value.Str { v } { cfg.continuation_prompt = v; cfg.continuation_prompt_specified = true }
-                } else if k == "add_newline" {
-                    if e.value is toml.Value.Bool { v } {
-                        cfg.add_newline = v
-                        cfg.add_newline_specified = true
-                    }
-                } else if k == "follow_symlinks" {
-                    if e.value is toml.Value.Bool { v } {
-                        cfg.follow_symlinks = v
-                        cfg.follow_symlinks_specified = true
-                    }
-                } else if k == "scan_timeout" || k == "command_timeout" {
-                    if e.value is toml.Value.Int { v } && v >= 0 {
-                        if k == "scan_timeout" { cfg.scan_timeout = v.to_u64(); cfg.scan_timeout_specified = true }
-                        else { cfg.command_timeout = v.to_u64(); cfg.command_timeout_specified = true }
-                    }
-                } else if k == "palette" {
-                    if e.value is toml.Value.Str { v } { cfg.palette = v; cfg.palette_specified = true }
-                } else if k == "palettes" {
-                    if e.value is toml.Value.Table { entries: palettes } {
-                        for p in move palettes {
-                            if p.value is toml.Value.Table { entries: colors } {
-                                let map = Map.new<str, str>()
-                                for c in move colors {
-                                    if c.value is toml.Value.Str { v } { map.insert(c.key.clone(), v.clone()) }
-                                }
-                                cfg.palettes.insert(p.key.clone(), map)
-                            }
-                        }
-                    }
-                } else if k == "profiles" {
-                    if e.value is toml.Value.Table { entries: profs } {
-                        for p in move profs {
-                            let pkey = p.key.clone()
-                            match move p.value {
-                                toml.Value.Str { v } => { cfg.profiles.insert(pkey, v) },
-                                toml.Value.Table { entries: fields } => {
-                                    for f in move fields {
-                                        if f.value is toml.Value.Str { v } {
-                                            cfg.profiles.insert("${pkey}.${f.key}", v)
-                                        }
-                                    }
-                                }
-                                _ => (),
-                            }
-                        }
-                    }
-                } else if k == "$$schema" || k.starts_with("__") {
-                    () // editor/lint metadata
-                } else if e.value is toml.Value.Table { entries: mod_entries } {
-                    if k == "env_var" || k == "custom" {
-                        let base_opts = Map.new<str, toml.Value>()
-                        for me in move mod_entries {
-                            let sub_key = me.key.clone()
-                            match move me.value {
-                                toml.Value.Table { entries: sub } => {
-                                    let sub_m = ModuleConfig {}
-                                    for se in move sub { sub_m.options.insert(se.key, se.value) }
-                                    cfg.modules.insert("$k.$sub_key", sub_m)
-                                }
-                                other => base_opts.insert(sub_key, other),
-                            }
-                        }
-                        if base_opts.len() > 0u64 {
-                            cfg.modules.insert(k.clone(), ModuleConfig { options: base_opts })
-                        }
-                    } else {
-                        let m = ModuleConfig {}
-                        for me in move mod_entries { m.options.insert(me.key.clone(), me.value.clone()) }
-                        cfg.modules.insert(k, m)
+                if apply_top_value(mut cfg, k.clone(), move e.value) is .Some(v) {
+                    if v is toml.Value.Table { entries: mod_entries } {
+                        apply_module_table(mut cfg, k, move mod_entries)
                     }
                 }
             }
@@ -236,6 +164,132 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
         _ => (),
     }
     cfg
+}
+
+/// Apply a top-level scalar/table key. Returns `Some(value)` when the entry is a
+/// module table that the caller should install.
+priv fn apply_top_value(mut cfg: Config, k: str, move v: toml.Value) -> Option<toml.Value> {
+    if k == "format" {
+        match v {
+            toml.Value.Str { v: val } => { cfg.format = val; cfg.format_specified = true }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "right_format" {
+        match v {
+            toml.Value.Str { v: val } => { cfg.right_format = val; cfg.right_format_specified = true }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "continuation_prompt" {
+        match v {
+            toml.Value.Str { v: val } => { cfg.continuation_prompt = val; cfg.continuation_prompt_specified = true }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "add_newline" {
+        match v {
+            toml.Value.Bool { v: val } => { cfg.add_newline = val; cfg.add_newline_specified = true }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "follow_symlinks" {
+        match v {
+            toml.Value.Bool { v: val } => { cfg.follow_symlinks = val; cfg.follow_symlinks_specified = true }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "scan_timeout" || k == "command_timeout" {
+        match v {
+            toml.Value.Int { v: val } if val >= 0 => {
+                if k == "scan_timeout" { cfg.scan_timeout = val.to_u64(); cfg.scan_timeout_specified = true }
+                else { cfg.command_timeout = val.to_u64(); cfg.command_timeout_specified = true }
+            }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "palette" {
+        match v {
+            toml.Value.Str { v: val } => { cfg.palette = val; cfg.palette_specified = true }
+            _ => ()
+        }
+        return .None
+    }
+    if k == "palettes" {
+        match v {
+            toml.Value.Table { entries: palettes } => parse_palettes(mut cfg, move palettes)
+            _ => ()
+        }
+        return .None
+    }
+    if k == "profiles" {
+        match v {
+            toml.Value.Table { entries: profs } => parse_profiles(mut cfg, move profs)
+            _ => ()
+        }
+        return .None
+    }
+    if k == "$$schema" || k.starts_with("__") { return .None }
+    .Some(v)
+}
+
+priv fn parse_palettes(mut cfg: Config, move palettes: Vec<toml.Entry>) {
+    for p in move palettes {
+        if p.value is toml.Value.Table { entries: colors } {
+            let map = Map.new<str, str>()
+            for c in move colors {
+                if c.value is toml.Value.Str { v } { map.insert(c.key.clone(), v.clone()) }
+            }
+            cfg.palettes.insert(p.key.clone(), map)
+        }
+    }
+}
+
+priv fn parse_profiles(mut cfg: Config, move profs: Vec<toml.Entry>) {
+    for p in move profs {
+        let pkey = p.key.clone()
+        match move p.value {
+            toml.Value.Str { v } => { cfg.profiles.insert(pkey, v) },
+            toml.Value.Table { entries: fields } => {
+                for f in move fields {
+                    if f.value is toml.Value.Str { v } {
+                        cfg.profiles.insert("${pkey}.${f.key}", v)
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+priv fn apply_module_table(mut cfg: Config, k: str, move mod_entries: Vec<toml.Entry>) {
+    if k == "env_var" || k == "custom" {
+        let base_opts = Map.new<str, toml.Value>()
+        for me in move mod_entries {
+            let sub_key = me.key.clone()
+            match move me.value {
+                toml.Value.Table { entries: sub } => {
+                    let sub_m = ModuleConfig {}
+                    for se in move sub { sub_m.options.insert(se.key, se.value) }
+                    cfg.modules.insert("$k.$sub_key", sub_m)
+                }
+                other => base_opts.insert(sub_key, other),
+            }
+        }
+        if base_opts.len() > 0u64 {
+            cfg.modules.insert(k.clone(), ModuleConfig { options: base_opts })
+        }
+        return
+    }
+    let m = ModuleConfig {}
+    for me in move mod_entries { m.options.insert(me.key.clone(), me.value.clone()) }
+    cfg.modules.insert(k.clone(), move m)
 }
 
 priv fn merge_config(move base: Config, move over: Config, move source: str) -> Config {
