@@ -187,16 +187,6 @@ pub fn parse_aws_region(text: str, profile: str) -> str {
     ""
 }
 
-/// True when `~/.aws/config` or credentials text defines the profile.
-pub fn parse_aws_has_profile(text: str, profile: str) -> bool {
-    let p = if profile.is_empty() { "default" } else { profile.clone() }
-    for line in text.lines() {
-        let t = line.trim().clone()
-        if t == "[$p]" || t == "[profile $p]" { return true }
-    }
-    false
-}
-
 /// Starship OS symbol key from `/etc/os-release` content.
 pub fn parse_os_key(text: str) -> str {
     let id = ascii_lower(find_ini_string(text, "ID"))
@@ -338,23 +328,6 @@ priv fn meminfo_kb(line: str) -> u64 {
         if b >= 48u8 && b <= 57u8 { num.push("${b - 48u8}") } else { break }
     }
     (try std.num.parse_u64(num)).ok() ?? 0u64
-}
-
-/// Project name from `meson.build` `project('name', ...)`.
-pub fn parse_meson_project(text: str) -> str {
-    let idx = text.find("project(") ?? return ""
-    let rest = text[idx + 8u64..text.len()].clone()
-    for i in 0..rest.len() {
-        let b = rest.byte(i)
-        if b == 34u8 || b == 39u8 {
-            let start = i + 1u64
-            let end = start
-            while end < rest.len() && rest.byte(end) != b { end += 1u64 }
-            if end < rest.len() { return rest[start..end].clone() }
-            return ""
-        }
-    }
-    ""
 }
 
 /// Pulumi stack name from `Pulumi.yaml`.
