@@ -141,10 +141,22 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
     if name.starts_with("env_var.") { return env_var_active(name, ctx, cfg) }
     if module_disabled(cfg, name) { return false }
     let m = Config.module(cfg, name)
-
-    if name == "line_break" || name == "character" || name == "fill" || name == "directory" || name == "os" || name == "shell" {
-        return true
+    match module_category(name) {
+        ModuleCategory.Layout => true,
+        ModuleCategory.PromptState => prompt_state_active(name, ctx, m),
+        ModuleCategory.Identity => identity_active(name, ctx, m),
+        ModuleCategory.Vcs => vcs_active(name, ctx, m, det),
+        ModuleCategory.Cloud => cloud_active(name, ctx, m, det),
+        ModuleCategory.Environments => environments_active(name, ctx, cfg, m, det),
+        ModuleCategory.System => system_active(name, ctx, m),
+        ModuleCategory.Aggregate => aggregate_active(name, ctx, cfg),
+        ModuleCategory.Claude => claude_active(name, ctx, m),
+        ModuleCategory.Tool => tool_active(name, ctx, cfg, det),
+        ModuleCategory.Unknown => false,
     }
+}
+
+priv fn prompt_state_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "status" {
         let success = m.str("success_symbol", "")
         return ctx.status != 0u8 || !success.is_empty()
@@ -152,8 +164,11 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
     if name == "cmd_duration" {
         return ctx.duration_ms >= m.int("min_time", 2000u64) && (ctx.duration_ms >= 1000u64 || m.bool("show_milliseconds", false))
     }
-    if name == "time" { return true }
     if name == "jobs" { return ctx.jobs >= jobs_threshold(m) }
+    false
+}
+
+priv fn identity_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "username" { return username_shown(ctx, m) }
     if name == "hostname" {
         if ctx.hostname.is_empty() && !matches_env_configured(m, ctx.env) { return false }
@@ -170,12 +185,11 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
         let n: u64 = (try std.num.parse_u64(lvl)).ok() ?? 0u64
         return n >= m.int("threshold", 2u64)
     }
-    if name == "singularity" { return !(Context.get(ctx, "SINGULARITY_NAME") ?? ctx.fact("singularity_env")).is_empty() }
-    if name == "kubernetes" {
-        if !matches_env_configured(m, ctx.env) && !ModuleConfig.list(m, "detect_env_vars").is_empty() { return false }
-        return !ctx.fact("kube_context").is_empty()
-    }
-    if name == "nats" { return !ctx.fact("nats_name").is_empty() }
+    if name == "sudo" { return !(Context.get(ctx, "SUDO_USER") ?? "").is_empty() }
+    false
+}
+
+priv fn vcs_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -> bool {
     if name == "vcsh" { return !ctx.fact("vcsh_repo").is_empty() }
     if name == "fossil_branch" { return !ctx.fact("fossil_branch").is_empty() }
     if name == "fossil_metrics" { return !ctx.fact("fossil_added").is_empty() || !ctx.fact("fossil_deleted").is_empty() }
@@ -198,6 +212,16 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
     if name == "jj_change" { return !ctx.fact("jj_change").is_empty() }
     if name == "jj_metrics" { return !ctx.fact("jj_added").is_empty() || !ctx.fact("jj_deleted").is_empty() }
     if name == "jj_status" { return !ctx.fact("jj_status").is_empty() }
+    if name == "vcs" { return !det.vcs.is_empty() }
+    false
+}
+
+priv fn cloud_active(name: str, ctx: Context, m: ModuleConfig, det: Detection) -> bool {
+    if name == "kubernetes" {
+        if !matches_env_configured(m, ctx.env) && !ModuleConfig.list(m, "detect_env_vars").is_empty() { return false }
+        return !ctx.fact("kube_context").is_empty()
+    }
+    if name == "nats" { return !ctx.fact("nats_name").is_empty() }
     if name == "docker_context" {
         if ctx.fact("docker_context").is_empty() { return false }
         if m.bool("only_with_files", true) {
@@ -211,6 +235,21 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
         }
         return true
     }
+    if name == "aws" {
+        return m.bool("force_display", false) || !(ctx.fact("aws_profile").is_empty() && ctx.fact("aws_region").is_empty())
+    }
+    if name == "gcloud" {
+        return !(ctx.fact("gcloud_account").is_empty() && ctx.fact("gcloud_project").is_empty() && ctx.fact("gcloud_region").is_empty() && ctx.fact("gcloud_active").is_empty())
+    }
+    if name == "openstack" { return !ctx.fact("openstack_cloud").is_empty() || !ctx.fact("openstack_project").is_empty() }
+    if name == "azure" { return !ctx.fact("azure_subscription").is_empty() || m.bool("force_display", false) }
+    if name == "scaleway" { return m.bool("force_display", false) || ctx.fact("scaleway_ready") == "1" }
+    if name == "direnv" { return !ctx.fact("direnv_loaded").is_empty() }
+    if name == "pulumi" { return !ctx.fact("pulumi_project").is_empty() }
+    false
+}
+
+priv fn environments_active(name: str, ctx: Context, cfg: Config, m: ModuleConfig, det: Detection) -> bool {
     if name == "package" { return !ctx.fact("package_version").is_empty() }
     if name == "guix_shell" { return !ctx.fact("guix_shell").is_empty() }
     if name == "nix_shell" { return !(Context.get(ctx, "IN_NIX_SHELL") ?? "").is_empty() || !(Context.get(ctx, "NIX_SHELL_PHRASE") ?? "").is_empty() }
@@ -224,26 +263,16 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
     if name == "pixi" { return tool_detected_with_config("pixi", cfg, det, ctx) && (!(ctx.versions.get_cloned("pixi") ?? "").is_empty() || !(Context.get(ctx, "PIXI_ENVIRONMENT_NAME") ?? "").is_empty()) }
     if name == "meson" { return !ctx.fact("meson_project").is_empty() }
     if name == "spack" { return !ctx.fact("spack_environment").is_empty() }
+    if name == "mise" { return !ctx.fact("mise_health").is_empty() }
+    false
+}
+
+priv fn system_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "memory_usage" {
         let pct: u64 = (try std.num.parse_u64(ctx.fact("memory_percent"))).ok() ?? 0u64
         return !ctx.fact("memory_ram").is_empty() && pct >= m.int("threshold", 75u64)
     }
-    if name == "aws" {
-        return m.bool("force_display", false) || !(ctx.fact("aws_profile").is_empty() && ctx.fact("aws_region").is_empty())
-    }
-    if name == "gcloud" {
-        return !(ctx.fact("gcloud_account").is_empty() && ctx.fact("gcloud_project").is_empty() && ctx.fact("gcloud_region").is_empty() && ctx.fact("gcloud_active").is_empty())
-    }
-    if name == "openstack" { return !ctx.fact("openstack_cloud").is_empty() || !ctx.fact("openstack_project").is_empty() }
-    if name == "azure" { return !ctx.fact("azure_subscription").is_empty() || m.bool("force_display", false) }
-    if name == "scaleway" { return m.bool("force_display", false) || ctx.fact("scaleway_ready") == "1" }
-    if name == "direnv" { return !ctx.fact("direnv_loaded").is_empty() }
-    if name == "pulumi" { return !ctx.fact("pulumi_project").is_empty() }
-    if name == "env_var" { return !env_var_names(cfg).is_empty() && any_env_var_active(ctx, cfg) }
-    if name == "mise" { return !ctx.fact("mise_health").is_empty() }
-    if name == "custom" { return any_custom_active(name, ctx, cfg) }
-    if name == "sudo" { return !(Context.get(ctx, "SUDO_USER") ?? "").is_empty() }
-    if name == "vcs" { return !det.vcs.is_empty() }
+    if name == "singularity" { return !(Context.get(ctx, "SINGULARITY_NAME") ?? ctx.fact("singularity_env")).is_empty() }
     if name == "battery" {
         let pct: u64 = (try std.num.parse_u64(ctx.fact("battery_percent_num"))).ok() ?? 0u64
         if ctx.fact("battery_percent").is_empty() { return false }
@@ -252,6 +281,16 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
     }
     if name == "container" { return !ctx.fact("container_name").is_empty() }
     if name == "netns" { return !ctx.fact("netns_name").is_empty() }
+    false
+}
+
+priv fn aggregate_active(name: str, ctx: Context, cfg: Config) -> bool {
+    if name == "env_var" { return !env_var_names(cfg).is_empty() && any_env_var_active(ctx, cfg) }
+    if name == "custom" { return any_custom_active(name, ctx, cfg) }
+    false
+}
+
+priv fn claude_active(name: str, ctx: Context, m: ModuleConfig) -> bool {
     if name == "claude_context" {
         let pct_text = ctx.fact("claude_context")
         if pct_text.is_empty() { return false }
@@ -265,12 +304,13 @@ pub fn module_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bo
         return !claude_cost_display_hidden(m, cost)
     }
     if name == "claude_model" { return !claude_model_value(ctx, m).is_empty() }
-    if is_tool_module(name) {
-        if !tool_detected_with_config(name, cfg, det, ctx) { return false }
-        if name == "terraform" { return !ctx.fact("terraform_workspace").is_empty() }
-        return true
-    }
     false
+}
+
+priv fn tool_active(name: str, ctx: Context, cfg: Config, det: Detection) -> bool {
+    if !tool_detected_with_config(name, cfg, det, ctx) { return false }
+    if name == "terraform" { return !ctx.fact("terraform_workspace").is_empty() }
+    true
 }
 
 pub fn jobs_threshold(m: ModuleConfig) -> u64 {
