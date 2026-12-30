@@ -169,8 +169,7 @@ priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
 priv fn apply_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
     if k == "$$schema" || k.starts_with("__") { return true }
     if apply_string_top_value(mut cfg, k, v) { return true }
-    if apply_bool_top_value(mut cfg, k, v) { return true }
-    if apply_int_top_value(mut cfg, k, v) { return true }
+    if apply_bool_int_top_value(mut cfg, k, v) { return true }
     apply_table_top_value(mut cfg, k, v)
 }
 
@@ -215,7 +214,7 @@ priv fn apply_string_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
     false
 }
 
-priv fn apply_bool_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+priv fn apply_bool_int_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
     if k == "add_newline" {
         if opt_bool(v) is .Some(val) { cfg.add_newline = val; cfg.add_newline_specified = true }
         return true
@@ -224,10 +223,6 @@ priv fn apply_bool_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
         if opt_bool(v) is .Some(val) { cfg.follow_symlinks = val; cfg.follow_symlinks_specified = true }
         return true
     }
-    false
-}
-
-priv fn apply_int_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
     if k == "scan_timeout" {
         if opt_u64(v) is .Some(val) { cfg.scan_timeout = val; cfg.scan_timeout_specified = true }
         return true

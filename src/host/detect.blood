@@ -174,9 +174,9 @@ priv fn read_lines_quiet(path: str) -> u64 needs { std.sys.Fs } {
 /// matches and no negative rule matches.
 pub fn matches_detect(m: ModuleConfig, files: Vec<str>, folders: Vec<str>) -> bool {
     let hits = DetectHits {}
-    scan_name_rules(mut hits, ModuleConfig.list(m, "detect_files"), files)
-    scan_extension_rules(mut hits, ModuleConfig.list(m, "detect_extensions"), files)
-    scan_folder_rules(mut hits, ModuleConfig.list(m, "detect_folders"), folders)
+    scan_rules(mut hits, ModuleConfig.list(m, "detect_files"), files, false)
+    scan_rules(mut hits, ModuleConfig.list(m, "detect_extensions"), files, true)
+    scan_rules(mut hits, ModuleConfig.list(m, "detect_folders"), folders, false)
     (!hits.has_positive || hits.positive_hit) && !hits.negative_hit
 }
 
@@ -187,35 +187,16 @@ struct DetectHits {
     negative_hit: bool = false
 }
 
-priv fn scan_name_rules(mut hits: DetectHits, rules: Vec<str>, files: Vec<str>) {
+priv fn scan_rules(mut hits: DetectHits, rules: Vec<str>, names: Vec<str>, as_extension: bool) {
     for rule in rules {
-        if rule.starts_with("!") {
-            if any_name_matches(files, rule[1u64..rule.len()]) { hits.negative_hit = true }
+        let negated = rule.starts_with("!")
+        let pattern = if negated { rule[1u64..rule.len()].clone() } else { rule.clone() }
+        let matched = if as_extension { any_extension_matches(names, pattern) } else { any_name_matches(names, pattern) }
+        if negated {
+            if matched { hits.negative_hit = true }
         } else {
             hits.has_positive = true
-            if any_name_matches(files, rule) { hits.positive_hit = true }
-        }
-    }
-}
-
-priv fn scan_folder_rules(mut hits: DetectHits, rules: Vec<str>, folders: Vec<str>) {
-    for rule in rules {
-        if rule.starts_with("!") {
-            if any_name_matches(folders, rule[1u64..rule.len()]) { hits.negative_hit = true }
-        } else {
-            hits.has_positive = true
-            if any_name_matches(folders, rule) { hits.positive_hit = true }
-        }
-    }
-}
-
-priv fn scan_extension_rules(mut hits: DetectHits, rules: Vec<str>, files: Vec<str>) {
-    for rule in rules {
-        if rule.starts_with("!") {
-            if any_extension_matches(files, rule[1u64..rule.len()]) { hits.negative_hit = true }
-        } else {
-            hits.has_positive = true
-            if any_extension_matches(files, rule) { hits.positive_hit = true }
+            if matched { hits.positive_hit = true }
         }
     }
 }
