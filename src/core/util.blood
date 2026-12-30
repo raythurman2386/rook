@@ -90,48 +90,44 @@ pub fn truncate_path(
     truncate_to_repo: bool,
     subs: Map<str, str>,
 ) -> str {
-    let path = cwd
-    let repo_relative = false
-
-    // Inside a repository, drop parents above the repo root so the path starts at
-    // the repository directory name (Starship `truncate_to_repo`).
-    if truncate_to_repo {
-        if repo_root is .Some(root) && !root.is_empty() {
-            if path == root {
-                path = basename_of(root)
-                repo_relative = true
-            } else if path.starts_with("$root/") {
-                let root_parent = std.path.parent(root) ?? "/"
-                let start = if root_parent == "/" { 1u64 } else { root_parent.len() + 1u64 }
-                if start < path.len() {
-                    path = path[start..path.len()].clone()
-                    repo_relative = true
-                }
-            }
-        }
-    }
-    path = apply_substitutions(move path, subs)
-
+    let (initial, repo_relative) = strip_repo_prefix(cwd, repo_root, truncate_to_repo)
+    let path = apply_substitutions(initial, subs)
     if !repo_relative {
         if !home.is_empty() && path == home { return home_symbol }
         if !home.is_empty() && !home.ends_with("/") && path.starts_with("${home}/") {
-            path = "$home_symbol${path[home.len()..path.len()]}"
+            let rest = path[home.len()..path.len()].clone()
+            return truncate_path_tail("$home_symbol$rest", truncation_length, truncation_symbol)
         }
     }
+    truncate_path_tail(path, truncation_length, truncation_symbol)
+}
 
+/// Drop directories above the repository root when `truncate_to_repo` is enabled.
+priv fn strip_repo_prefix(move path: str, repo_root: Option<str>, truncate_to_repo: bool) -> (str, bool) {
+    if !truncate_to_repo { return (path, false) }
+    if repo_root is .Some(root) && !root.is_empty() {
+        if path == root { return (basename_of(root), true) }
+        if path.starts_with("$root/") {
+            let root_parent = std.path.parent(root) ?? "/"
+            let start = if root_parent == "/" { 1u64 } else { root_parent.len() + 1u64 }
+            if start < path.len() { return (path[start..path.len()].clone(), true) }
+        }
+    }
+    (path, false)
+}
+
+/// Keep the last `truncation_length` path components, prefixing `truncation_symbol`.
+priv fn truncate_path_tail(move path: str, truncation_length: u64, truncation_symbol: str) -> str {
+    if truncation_length == 0u64 { return path }
     let raw_parts = path.split("/")
     let parts: Vec<str> = []
     for p in move raw_parts {
         if !p.is_empty() { parts.push(p) }
     }
-    if truncation_length == 0u64 || parts.len() <= truncation_length { return path }
+    if parts.len() <= truncation_length { return path }
     let start = parts.len() - truncation_length
     let tail = std.text.join(parts.slice(start, parts.len()), "/")
-    if truncation_symbol.is_empty() {
-        tail
-    } else {
-        "$truncation_symbol$tail"
-    }
+    if truncation_symbol.is_empty() { tail } else { "$truncation_symbol$tail" }
 }
 
 /// Truncate a path-like environment name to its last `len` components; plain names stay whole.

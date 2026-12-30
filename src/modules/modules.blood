@@ -658,27 +658,30 @@ fn add_needed_all(mut out: Vec<str>) {
 fn collect_fmt_modules(fmt: str, mut out: Vec<str>) {
     let i = 0u64
     while i < fmt.len() {
-        let b = fmt.byte(i)
-        if b == 92u8 && i + 1u64 < fmt.len() { i += 2u64; continue }
-        if b == 36u8 {
-            let braced = i + 1u64 < fmt.len() && fmt.byte(i + 1u64) == 123u8
-            let start = if braced { i + 2u64 } else { i + 1u64 }
-            let end = start
-            while end < fmt.len() && is_module_name_byte(fmt.byte(end)) { end += 1u64 }
-            if end > start {
-                let name = fmt[start..end].clone()
-                if name == "all" {
-                    add_needed_all(mut out)
-                } else if name != "combined" {
-                    add_needed(mut out, name)
-                }
-                i = end
-                if braced && i < fmt.len() && fmt.byte(i) == 125u8 { i += 1u64 }
-                continue
-            }
-        }
-        i += 1u64
+        let (next_i, matched) = scan_fmt_module(fmt, i, mut out)
+        i = if matched { next_i } else { i + 1u64 }
     }
+}
+
+/// Consume an escape or `$module` token at `i`; returns (next_index, matched).
+priv fn scan_fmt_module(fmt: str, i: u64, mut out: Vec<str>) -> (u64, bool) {
+    let b = fmt.byte(i)
+    if b == 92u8 && i + 1u64 < fmt.len() { return (i + 2u64, true) }
+    if b != 36u8 { return (i, false) }
+    let braced = i + 1u64 < fmt.len() && fmt.byte(i + 1u64) == 123u8
+    let start = if braced { i + 2u64 } else { i + 1u64 }
+    let end = start
+    while end < fmt.len() && is_module_name_byte(fmt.byte(end)) { end += 1u64 }
+    if end <= start { return (i, false) }
+    let name = fmt[start..end].clone()
+    if name == "all" {
+        add_needed_all(mut out)
+    } else if name != "combined" {
+        add_needed(mut out, name)
+    }
+    let next_i = end
+    if braced && next_i < fmt.len() && fmt.byte(next_i) == 125u8 { return (next_i + 1u64, true) }
+    (next_i, true)
 }
 
 fn is_module_name_byte(b: u8) -> bool {

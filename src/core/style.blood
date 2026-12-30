@@ -25,51 +25,64 @@ pub fn Style.is_plain(s: Style) -> bool {
 /// Parse a Starship style string such as `bold #78b89b`, `fg:green bg:#2b2b2b`,
 /// `bold italic fg:27`, or a palette name like `bold forest`.
 pub fn parse_style(spec: str, palette: Map<str, str>) -> Style {
-    let s = Style {}
-    let next_is_bg = false
+    let st = StyleParse { style: Style.empty() }
     for raw in spec.split(" ") {
         let tok = raw.trim()
         if tok.is_empty() { continue }
         let low = ascii_lower(tok)
-        if low == "bold" || low == "b" {
-            s.bold = true
-        } else if low == "dimmed" || low == "dim" {
-            s.dimmed = true
-        } else if low == "italic" || low == "i" {
-            s.italic = true
-        } else if low == "underline" || low == "u" {
-            s.underline = true
-        } else if low == "blink" {
-            s.blink = true
-        } else if low == "inverse" || low == "reversed" {
-            s.inverse = true
-        } else if low == "none" || low == "reset" || low == "normal" {
-            s = Style {}
-            next_is_bg = false
-        } else if low.starts_with("fg:") {
-            let color = resolve_color(low[3u64..low.len()].clone(), palette)
-            if color.is_some() { s.fg = color }
-            next_is_bg = false
-        } else if low.starts_with("bg:") {
-            let color = resolve_color(low[3u64..low.len()].clone(), palette)
-            if color.is_some() { s.bg = color }
-            next_is_bg = false
-        } else if low == "on" {
-            // Starship advanced config allows `green on blue` or `on blue`.
-            next_is_bg = true
+        if apply_style_modifier(mut st, low) { continue }
+        apply_style_color(mut st, low, palette)
+    }
+    st.style
+}
+
+struct StyleParse {
+    style: Style
+    next_is_bg: bool = false
+}
+
+priv fn apply_style_modifier(mut st: StyleParse, low: str) -> bool {
+    if low == "bold" || low == "b" { st.style.bold = true; return true }
+    if low == "dimmed" || low == "dim" { st.style.dimmed = true; return true }
+    if low == "italic" || low == "i" { st.style.italic = true; return true }
+    if low == "underline" || low == "u" { st.style.underline = true; return true }
+    if low == "blink" { st.style.blink = true; return true }
+    if low == "inverse" || low == "reversed" { st.style.inverse = true; return true }
+    if low == "none" || low == "reset" || low == "normal" {
+        st.style = Style.empty()
+        st.next_is_bg = false
+        return true
+    }
+    false
+}
+
+priv fn apply_style_color(mut st: StyleParse, low: str, palette: Map<str, str>) {
+    if low.starts_with("fg:") {
+        let color = resolve_color(low[3u64..low.len()].clone(), palette)
+        if color.is_some() { st.style.fg = color }
+        st.next_is_bg = false
+        return
+    }
+    if low.starts_with("bg:") {
+        let color = resolve_color(low[3u64..low.len()].clone(), palette)
+        if color.is_some() { st.style.bg = color }
+        st.next_is_bg = false
+        return
+    }
+    if low == "on" {
+        // Starship advanced config allows `green on blue` or `on blue`.
+        st.next_is_bg = true
+        return
+    }
+    let color = resolve_color(low, palette)
+    if color.is_some() {
+        if st.next_is_bg || st.style.fg.is_some() {
+            st.style.bg = color
+            st.next_is_bg = false
         } else {
-            let color = resolve_color(low, palette)
-            if color.is_some() {
-                if next_is_bg || s.fg.is_some() {
-                    s.bg = color
-                    next_is_bg = false
-                } else {
-                    s.fg = color
-                }
-            }
+            st.style.fg = color
         }
     }
-    s
 }
 
 /// Resolve a named, numeric (256-color), `#RRGGBB` or palette color to its canonical spelling.

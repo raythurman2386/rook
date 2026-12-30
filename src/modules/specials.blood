@@ -193,33 +193,53 @@ pub fn parse_os_key(text: str) -> str {
     let name = ascii_lower(find_ini_string(text, "NAME"))
     let like = ascii_lower(find_ini_string(text, "ID_LIKE"))
     if id == "linuxmint" || name.contains("mint") { return "Mint" }
-    if id == "ubuntu" { return "Ubuntu" }
-    if id == "debian" { return "Debian" }
-    if id == "fedora" { return "Fedora" }
-    if id == "arch" { return "Arch" }
-    if id == "manjaro" { return "Manjaro" }
-    if id == "alpine" { return "Alpine" }
-    if id == "nixos" { return "NixOS" }
+    let early = os_key_early(id)
+    if !early.is_empty() { return early }
     if id == "opensuse" || id.starts_with("opensuse") || id == "sles" || like.contains("suse") { return "openSUSE" }
-    if id == "rhel" || id == "redhat" { return "Redhat" }
-    if id == "centos" { return "CentOS" }
-    if id == "rocky" { return "RockyLinux" }
-    if id == "almalinux" { return "AlmaLinux" }
-    if id == "gentoo" { return "Gentoo" }
-    if id == "void" { return "Void" }
-    if id == "kali" { return "Kali" }
-    if id == "pop" { return "Pop" }
-    if id == "elementary" { return "Elementary" }
-    if id == "zorin" { return "Zorin" }
-    if id == "endeavouros" { return "EndeavourOS" }
-    if id == "garuda" { return "Garuda" }
-    if id == "cachyos" { return "CachyOS" }
-    if id == "artix" { return "Artix" }
-    if id == "nobara" { return "Nobara" }
-    if id == "bazzite" { return "Bazzite" }
-    if id == "bluefin" { return "Bluefin" }
-    if id == "solus" { return "Solus" }
-    if id == "android" { return "Android" }
+    let late = os_key_late(id)
+    if !late.is_empty() { return late }
+    os_key_from_like(like)
+}
+
+priv fn os_key_early(id: str) -> str {
+    match id {
+        "ubuntu" => "Ubuntu",
+        "debian" => "Debian",
+        "fedora" => "Fedora",
+        "arch" => "Arch",
+        "manjaro" => "Manjaro",
+        "alpine" => "Alpine",
+        "nixos" => "NixOS",
+        _ => "",
+    }
+}
+
+priv fn os_key_late(id: str) -> str {
+    match id {
+        "rhel" | "redhat" => "Redhat",
+        "centos" => "CentOS",
+        "rocky" => "RockyLinux",
+        "almalinux" => "AlmaLinux",
+        "gentoo" => "Gentoo",
+        "void" => "Void",
+        "kali" => "Kali",
+        "pop" => "Pop",
+        "elementary" => "Elementary",
+        "zorin" => "Zorin",
+        "endeavouros" => "EndeavourOS",
+        "garuda" => "Garuda",
+        "cachyos" => "CachyOS",
+        "artix" => "Artix",
+        "nobara" => "Nobara",
+        "bazzite" => "Bazzite",
+        "bluefin" => "Bluefin",
+        "solus" => "Solus",
+        "android" => "Android",
+        _ => "",
+    }
+}
+
+priv fn os_key_from_like(like: str) -> str {
     if like.contains("debian") { return "Debian" }
     if like.contains("arch") { return "Arch" }
     if like.contains("fedora") || like.contains("rhel") { return "Fedora" }
@@ -530,6 +550,29 @@ pub fn parse_scw_value(text: str, active_profile: str, key: str) -> str {
     find_ini_string(text, key)
 }
 
+/// Skip JSON whitespace starting at `i`.
+priv fn skip_json_ws(s: str, i: u64) -> u64 {
+    let j = i
+    while j < s.len() {
+        let b = s.byte(j)
+        if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break }
+        j += 1u64
+    }
+    j
+}
+
+/// Return the index of an unescaped closing quote for the string starting at `s_start`.
+priv fn json_string_end(s: str, s_start: u64) -> u64 {
+    let end = s_start
+    while end < s.len() {
+        let c = s.byte(end)
+        if c == 92u8 { end += 2u64; continue }
+        if c == 34u8 { return end }
+        end += 1u64
+    }
+    end
+}
+
 /// Find a top-level (depth-1) field value index inside a JSON object string `obj`.
 priv fn json_top_field(obj: str, key: str) -> Option<u64> {
     let depth = 0u64
@@ -544,21 +587,12 @@ priv fn json_top_field(obj: str, key: str) -> Option<u64> {
         }
         if b == 34u8 {
             let s_start = i + 1u64
-            let s_end = s_start
-            while s_end < obj.len() {
-                let c = obj.byte(s_end)
-                if c == 92u8 { s_end += 2u64; continue }
-                if c == 34u8 { break }
-                s_end += 1u64
-            }
+            let s_end = json_string_end(obj, s_start)
             if s_end >= obj.len() { return .None }
             let k = obj[s_start..s_end].clone()
-            let j = s_end + 1u64
-            while j < obj.len() && (obj.byte(j) == 32u8 || obj.byte(j) == 9u8 || obj.byte(j) == 10u8 || obj.byte(j) == 13u8) { j += 1u64 }
+            let j = skip_json_ws(obj, s_end + 1u64)
             if depth == 1u64 && j < obj.len() && obj.byte(j) == 58u8 && k == key {
-                j += 1u64
-                while j < obj.len() && (obj.byte(j) == 32u8 || obj.byte(j) == 9u8 || obj.byte(j) == 10u8 || obj.byte(j) == 13u8) { j += 1u64 }
-                return .Some(j)
+                return .Some(skip_json_ws(obj, j + 1u64))
             }
             i = s_end + 1u64
             continue
