@@ -13,10 +13,10 @@ jobs:
       - name: Install Clang 18 and lld
         run: sudo apt-get update && sudo apt-get install -y clang-18 lld-18
 
-      - name: Install Blood 0.0.26
+      - name: Install Blood 0.0.28
         run: |
           curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-          sh install.sh --version 0.0.26
+          sh install.sh --version 0.0.28
           echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
 
       - name: Lint, test and build (vendored deps, offline)
@@ -24,7 +24,7 @@ jobs:
           BLOOD_CC: clang-18
           BLOOD_LLVM_BIN: /usr/bin
           BLOOD_OFFLINE: "1"
-          BLOOD_TOOLCHAIN: "0.0.26"
+          BLOOD_TOOLCHAIN: "0.0.28"
         run: |
           blood --version
           blood lint src
