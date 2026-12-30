@@ -1,0 +1,29 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Preset config: no_nerd_font (captured from Starship v1.28.1).
+namespace rook
+
+pub fn preset_no_nerd_font() -> str {
+    r##""$schema" = 'https://starship.rs/config-schema.json'
+
+[azure]
+symbol = "☁️ "
+
+[battery]
+full_symbol = "• "
+charging_symbol = "⇡ "
+discharging_symbol = "⇣ "
+unknown_symbol = "❓ "
+empty_symbol = "❗ "
+paused_symbol = "⏸ "
+
+[erlang]
+symbol = "ⓔ "
+
+[nodejs]
+symbol = "[⬢](bold green) "
+
+[pulumi]
+symbol = "🧊 "
+"##
+}

@@ -1,30 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
 // SPDX-License-Identifier: MIT
-/// Starship-compatible language and tool module registry (pure).
-/// Each module detects by files/extensions/folders/env vars, then renders its tool version.
+/// Static metadata tables for language/tool modules (Starship v1.28.1 defaults).
 namespace rook
-
-pub const TOOL_MODULES: [str; 54] = [
-    "blood", "buf", "bun", "c", "cmake", "cobol", "cpp", "crystal", "daml", "dart",
-    "deno", "dotnet", "elixir", "elm", "erlang", "fennel", "fortran", "gleam", "golang",
-    "gradle", "haskell", "haxe", "helm", "java", "julia", "kotlin", "lua", "maven", "mojo",
-    "nim", "nodejs", "ocaml", "odin", "opa", "perl", "php", "pixi", "purescript", "python",
-    "quarto", "raku", "red", "rlang", "ruby", "rust", "scala", "solidity", "swift",
-    "terraform", "typst", "vlang", "vagrant", "xmake", "zig",
-]
-
-pub fn tool_main_names() -> Vec<str> {
-    let out: Vec<str> = []
-    for n in TOOL_MODULES { out.push(n.clone()) }
-    out
-}
-
-pub fn is_tool_module(name: str) -> bool {
-    for n in TOOL_MODULES {
-        if n == name { return true }
-    }
-    false
-}
 
 /// Candidate commands (argv) used to probe the tool version, in order.
 pub fn tool_command(name: str) -> Vec<Vec<str>> {
@@ -361,36 +338,4 @@ pub fn tool_disabled_default(name: str) -> bool {
 
 pub fn tool_allow_plain_version(name: str) -> bool {
     name == "erlang"
-}
-
-/// Default detection for a tool module when the user config does not override detect_* keys.
-pub fn tool_detected(name: str, det: Detection, env: std.sys.EnvMap) -> bool {
-    let files = tool_files(name)
-    let exts = tool_extensions(name)
-    let folders = tool_folders(name)
-    let envs = tool_env_vars(name)
-    let has_positive = !files.is_empty() || !exts.is_empty() || !folders.is_empty()
-    let opts = Map.new<str, toml.Value>()
-    if !files.is_empty() {
-        let items: Vec<toml.Value> = []
-        for f in move files { items.push(toml.Value.Str { v: f }) }
-        opts.insert("detect_files", toml.Value.Array { items })
-    }
-    if !exts.is_empty() {
-        let items: Vec<toml.Value> = []
-        for x in move exts { items.push(toml.Value.Str { v: x }) }
-        opts.insert("detect_extensions", toml.Value.Array { items })
-    }
-    if !folders.is_empty() {
-        let items: Vec<toml.Value> = []
-        for d in move folders { items.push(toml.Value.Str { v: d }) }
-        opts.insert("detect_folders", toml.Value.Array { items })
-    }
-    let m = ModuleConfig { options: opts }
-    let file_hit = if has_positive { matches_detect(m, det.files, det.folders) } else { true }
-    let env_hit = false
-    for v in envs {
-        if env.get(v).is_some() { env_hit = true }
-    }
-    file_hit || env_hit
 }

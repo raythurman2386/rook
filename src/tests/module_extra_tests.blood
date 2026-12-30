@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+priv fn mcfg(text: str) -> Config {
+    parse_config(text, "<test>") ?? fallback_config()
+}
+
+test "module descriptor registry is complete and classified" {
+    let names = all_modules()
+    assert names.len() == 112u64
+    for name in names {
+        let d = module_descriptor(name)
+        assert !(d.category is ModuleCategory.Unknown)
+        assert !d.description.is_empty()
+        assert d.name != ""
+    }
+    assert module_descriptor("directory").default_style == "cyan bold"
+    assert module_descriptor("directory").default_format.contains("$$path")
+    assert module_descriptor("rust").default_symbol == "🦀 "
+    assert module_descriptor("cpp").default_disabled == true
+    assert module_descriptor("time").default_disabled == true
+    assert module_descriptor("time").default_format == "at [$$time]($$style) "
+    assert module_descriptor("no_such_module").category is ModuleCategory.Unknown
+    assert module_descriptor("no_such_module").description == ""
+}
+
+test "module categories route special and tool names correctly" {
+    assert module_category("line_break") is ModuleCategory.Layout
+    assert module_category("status") is ModuleCategory.PromptState
+    assert module_category("sudo") is ModuleCategory.Identity
+    assert module_category("git_status") is ModuleCategory.Vcs
+    assert module_category("vcs") is ModuleCategory.Vcs
+    assert module_category("aws") is ModuleCategory.Cloud
+    assert module_category("pixi") is ModuleCategory.Environments
+    assert module_category("battery") is ModuleCategory.System
+    assert module_category("env_var") is ModuleCategory.Aggregate
+    assert module_category("claude_cost") is ModuleCategory.Claude
+    assert module_category("rust") is ModuleCategory.Tool
+    assert module_category("not_a_module") is ModuleCategory.Unknown
+}
+
+test "activity gating covers identity, cloud, system and aggregate seams" {
+    let cfg = mcfg("[time]\ndisabled = false\n[hostname]\ndisabled = false\nssh_only = false\n")
+    let ctx = Context.default()
+    assert module_active("line_break", ctx, cfg, Detection.empty())
+    assert module_active("time", ctx, cfg, Detection.empty())
+    assert !module_active("status", ctx, cfg, Detection.empty())
+    assert !module_active("cmd_duration", ctx, cfg, Detection.empty())
+    ctx.duration_ms = 2000
+    assert module_active("cmd_duration", ctx, cfg, Detection.empty())
+    ctx.status = 3
+    let on = mcfg("[status]\ndisabled = false\n[cmd_duration]\ndisabled = false\n")
+    assert module_active("status", ctx, on, Detection.empty())
+    ctx.facts.insert("hostname", "box")
+    ctx.hostname = "box"
+    assert module_active("hostname", ctx, cfg, Detection.empty())
+    ctx.env = std.sys.EnvMap.empty().set("SHLVL", "3")?
+    assert module_active("shlvl", ctx, mcfg("[shlvl]\ndisabled = false\n"), Detection.empty())
+    assert !module_active("sudo", ctx, on, Detection.empty())
+    ctx.env = std.sys.EnvMap.empty().set("SUDO_USER", "root")?
+    assert module_active("sudo", ctx, mcfg("[sudo]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("aws_region", "us-east-1")
+    assert module_active("aws", ctx, mcfg("[aws]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("gcloud_project", "p")
+    assert module_active("gcloud", ctx, mcfg("[gcloud]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("openstack_cloud", "c")
+    assert module_active("openstack", ctx, mcfg("[openstack]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("azure_subscription", "s")
+    assert module_active("azure", ctx, mcfg("[azure]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("scaleway_ready", "1")
+    assert module_active("scaleway", ctx, mcfg("[scaleway]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("container_name", "docker")
+    assert module_active("container", ctx, mcfg("[container]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("netns_name", "ns")
+    assert module_active("netns", ctx, mcfg("[netns]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("singularity_env", "img")
+    assert module_active("singularity", ctx, mcfg("[singularity]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("mise_health", "healthy")
+    assert module_active("mise", ctx, mcfg("[mise]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("docker_context", "ctx")
+    assert module_active("docker_context", ctx, mcfg("[docker_context]\ndisabled = false\nonly_with_files = false\n"), Detection.empty())
+    ctx.facts.insert("pulumi_project", "proj")
+    assert module_active("pulumi", ctx, mcfg("[pulumi]\ndisabled = false\n"), Detection.empty())
+    ctx.facts.insert("direnv_loaded", "loaded")
+    assert module_active("direnv", ctx, mcfg("[direnv]\ndisabled = false\n"), Detection.empty())
+}
+
+test "claude gating and display thresholds" {
+    let cfg = mcfg("[claude_context]\ndisabled = false\n[claude_cost]\ndisabled = false\n[claude_model]\ndisabled = false\n")
+    let ctx = Context.default()
+    assert !module_active("claude_context", ctx, cfg, Detection.empty())
+    ctx.facts.insert("claude_context", "45")
+    assert module_active("claude_context", ctx, cfg, Detection.empty())
+    ctx.facts.insert("claude_context", "10")
+    assert !module_active("claude_context", ctx, cfg, Detection.empty())
+    ctx.facts.insert("claude_cost", "2.5")
+    assert module_active("claude_cost", ctx, cfg, Detection.empty())
+    ctx.facts.insert("claude_cost", "0.2")
+    assert !module_active("claude_cost", ctx, cfg, Detection.empty())
+    ctx.facts.insert("claude_model", "sonnet")
+    assert module_active("claude_model", ctx, cfg, Detection.empty())
+    assert claude_display_style(Config.module(cfg, "claude_context"), 85.0) == "bold red"
+    assert claude_cost_display_style(Config.module(cfg, "claude_cost"), 6.0) == "bold red"
+}
+
+test "format module usage collection follows targets and tokens" {
+    let out: Vec<str> = []
+    collect_fmt_modules(r#"$directory ${git_branch} \$escaped $combined $fill"#, mut out)
+    assert out.contains("directory")
+    assert out.contains("git_branch")
+    assert out.contains("fill")
+    assert !out.contains("combined")
+    assert !out.contains("escaped")
+    let allout: Vec<str> = []
+    collect_fmt_modules("$$all", mut allout)
+    assert allout.contains("character")
+    assert allout.contains("git_status")
+    assert allout.contains("env_var")
+    assert allout.contains("custom")
+
+    let cfg = mcfg("format = \"$$directory$$character\"\nright_format = \"$$git_branch\"\ncontinuation_prompt = \"$$time \"\n[profiles]\nwork = \"$$rust\"\n")
+    let cont = modules_needed(cfg, "", false, true)
+    assert cont.len() == 1u64 && cont.get_cloned(0u64) == Option.Some("time")
+    let right = modules_needed(cfg, "", true, false)
+    assert right.len() == 1u64 && right.get_cloned(0u64) == Option.Some("git_branch")
+    let prof = modules_needed(cfg, "work", false, false)
+    assert prof.len() == 1u64 && prof.get_cloned(0u64) == Option.Some("rust")
+    let claude = modules_needed(cfg, "claude-code", false, false)
+    assert claude.len() == 4u64 && claude.get_cloned(0u64) == Option.Some("claude_model")
+    let main = modules_needed(cfg, "", false, false)
+    assert main.len() == 2u64 && main.get_cloned(0u64) == Option.Some("directory")
+}
+
+test "directory repo root format and module format overrides" {
+    let cfg = mcfg("[directory]\nrepo_root_style = 'bold red'\n")
+    let det = Detection { repo_root: .Some("/work/repo"), ..Detection.empty() }
+    let m = Config.module(cfg, "directory")
+    assert module_format(m, "directory", det).contains("$$repo_root")
+    assert module_format(Config.module(cfg, "directory"), "directory", Detection.empty()).contains("$$path")
+    assert module_format(Config.module(cfg, "git_branch"), "git_branch", Detection.empty()).contains("$$branch")
+}

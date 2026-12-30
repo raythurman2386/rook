@@ -1,0 +1,405 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Pure command-line parsing for the `rook` CLI (Starship-compatible subcommands and flags).
+namespace rook
+
+pub const VERSION: str = "0.2.0"
+
+pub enum CliCommand {
+    Prompt {
+        right: bool,
+        continuation: bool,
+        profile: str,
+        status: Option<u64>,
+        duration_ms: Option<u64>,
+        jobs: Option<u64>,
+        path: Option<str>,
+        shell: Option<str>,
+        keymap: str,
+        terminal_width: Option<u64>,
+        no_color: bool,
+    }
+    Init { shell: str, full: bool }
+    Module { name: str, list: bool, path: Option<str>, props: Vec<str> }
+    PrintConfig { default_only: bool, keys: Vec<str> }
+    Explain { props: Vec<str> }
+    Timings { props: Vec<str> }
+    Session
+    Preset { name: str, list: bool, output: str, force: bool }
+    Config { key: str, value: str }
+    Toggle { name: str, value: str }
+    Time
+    Completions { shell: str }
+    BugReport
+    Statusline { provider: str, props: Vec<str> }
+    Version
+    Help
+    Unknown { cmd: str }
+}
+
+pub fn default_prompt_cmd() -> CliCommand {
+    CliCommand.Prompt {
+        right: false,
+        continuation: false,
+        profile: "",
+        status: Option.None,
+        duration_ms: Option.None,
+        jobs: Option.None,
+        path: Option.None,
+        shell: Option.None,
+        keymap: "",
+        terminal_width: Option.None,
+        no_color: false,
+    }
+}
+
+/// Parse `std.os.args()` (the program name is already omitted) into a CLI command.
+/// Parse `std.os.args()` (the program name is already omitted) into a CLI command.
+pub fn parse_cli(move args: Vec<str>) -> CliCommand {
+    if args.is_empty() { return default_prompt_cmd() }
+    let sub = args[0u64].clone()
+    let help_flags: Vec<str> = ["-h", "--help", "help"]
+    if help_flags.contains(sub) { return .Help }
+    let version_flags: Vec<str> = ["-V", "--version", "version"]
+    if version_flags.contains(sub) { return .Version }
+    if parse_inspect_cmd(sub, args) is .Some(cmd) { return cmd }
+    if parse_data_cmd(sub, args) is .Some(cmd) { return cmd }
+    if parse_meta_cmd(sub, args) is .Some(cmd) { return cmd }
+    if sub != "prompt" && !sub.starts_with("-") {
+        return CliCommand.Unknown { cmd: sub }
+    }
+    let start = if sub == "prompt" { 1u64 } else { 0u64 }
+    parse_prompt_args(move args, start)
+}
+
+/// Inspect/report commands that only carry prompt property flags.
+priv fn parse_inspect_cmd(sub: str, args: Vec<str>) -> Option<CliCommand> {
+    if sub == "explain" { return .Some(CliCommand.Explain { props: args.slice(1u64, args.len()) }) }
+    if sub == "timings" { return .Some(CliCommand.Timings { props: args.slice(1u64, args.len()) }) }
+    if sub == "session" { return .Some(CliCommand.Session) }
+    if sub == "bug-report" { return .Some(CliCommand.BugReport) }
+    if sub == "time" { return .Some(CliCommand.Time) }
+    .None
+}
+
+/// Commands with their own positional/flag grammars.
+priv fn parse_data_cmd(sub: str, args: Vec<str>) -> Option<CliCommand> {
+    if sub == "init" { return .Some(parse_init_cmd(args)) }
+    if sub == "module" { return .Some(parse_module_cmd(args)) }
+    if sub == "print-config" { return .Some(parse_print_config_cmd(args)) }
+    if sub == "preset" { return .Some(parse_preset_cmd(args)) }
+    .None
+}
+
+/// Config/editing/completion/statusline subcommands.
+priv fn parse_meta_cmd(sub: str, args: Vec<str>) -> Option<CliCommand> {
+    if sub == "config" { return .Some(parse_config_cmd(args)) }
+    if sub == "toggle" { return .Some(parse_toggle_cmd(args)) }
+    if sub == "completions" { return .Some(parse_completions_cmd(args)) }
+    if sub == "statusline" { return .Some(parse_statusline_cmd(args)) }
+    .None
+}
+
+priv fn parse_init_cmd(args: Vec<str>) -> CliCommand {
+    let shell = ""
+    let full = false
+    for i in 1u64..args.len() {
+        let a = args[i].clone()
+        if a == "--print-full-init" { full = true }
+        else if !a.starts_with("-") && shell.is_empty() { shell = a }
+    }
+    CliCommand.Init { shell, full }
+}
+
+priv fn parse_module_cmd(args: Vec<str>) -> CliCommand {
+    let name = ""
+    let list = false
+    let path: Option<str> = .None
+    let props: Vec<str> = []
+    let skip_next = false
+    for i in 1u64..args.len() {
+        if skip_next {
+            props.push(args[i].clone())
+            skip_next = false
+            continue
+        }
+        let a = args[i].clone()
+        if a == "-l" || a == "--list" { list = true }
+        else if (a == "--path" || a == "-p") && i + 1u64 < args.len() {
+            path = .Some(args[i + 1u64].clone())
+            props.push(a)
+            skip_next = true
+        }
+        else if a.starts_with("--path=") {
+            path = .Some(a[7u64..a.len()].clone())
+            props.push(a)
+        }
+        else if module_value_flag(a) && i + 1u64 < args.len() {
+            props.push(a)
+            skip_next = true
+        }
+        else if a.starts_with("-") {
+            props.push(a)
+        }
+        else if name.is_empty() { name = a }
+    }
+    CliCommand.Module { name, list, path, props }
+}
+
+priv fn module_value_flag(a: str) -> bool {
+    let flags: Vec<str> = ["--status", "-s", "--cmd-duration", "-d", "--jobs", "-j",
+        "--shell", "--keymap", "-k", "--terminal-width", "-w"]
+    flags.contains(a)
+}
+
+priv fn parse_print_config_cmd(args: Vec<str>) -> CliCommand {
+    let default_only = false
+    let keys: Vec<str> = []
+    for i in 1u64..args.len() {
+        let a = args[i].clone()
+        if a == "-d" || a == "--default" { default_only = true }
+        else if !a.starts_with("-") { keys.push(a) }
+    }
+    CliCommand.PrintConfig { default_only, keys }
+}
+
+priv fn parse_preset_cmd(args: Vec<str>) -> CliCommand {
+    let name = ""
+    let list = false
+    let output = ""
+    let force = false
+    let skip_next = false
+    for i in 1u64..args.len() {
+        if skip_next { skip_next = false; continue }
+        let a = args[i].clone()
+        if a == "-l" || a == "--list" { list = true }
+        else if a == "-f" || a == "--force" { force = true }
+        else if (a == "-o" || a == "--output") && i + 1u64 < args.len() {
+            output = args[i + 1u64].clone()
+            skip_next = true
+        }
+        else if a.starts_with("--output=") { output = a[9u64..a.len()].clone() }
+        else if !a.starts_with("-") && name.is_empty() { name = a }
+    }
+    CliCommand.Preset { name, list, output, force }
+}
+
+priv fn positionals(args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 1u64..args.len() {
+        let a = args[i].clone()
+        if !a.starts_with("-") { out.push(a) }
+    }
+    out
+}
+
+priv fn parse_config_cmd(args: Vec<str>) -> CliCommand {
+    let kv = positionals(args)
+    CliCommand.Config { key: kv.get(0u64) ?? "", value: kv.get(1u64) ?? "" }
+}
+
+priv fn parse_toggle_cmd(args: Vec<str>) -> CliCommand {
+    let pos = positionals(args)
+    CliCommand.Toggle {
+        name: pos.get(0u64) ?? "",
+        value: pos.get(1u64) ?? "disabled",
+    }
+}
+
+priv fn parse_completions_cmd(args: Vec<str>) -> CliCommand {
+    let shell = ""
+    for i in 1u64..args.len() {
+        let a = args[i].clone()
+        if !a.starts_with("-") { shell = a; break }
+    }
+    CliCommand.Completions { shell }
+}
+
+priv fn parse_statusline_cmd(args: Vec<str>) -> CliCommand {
+    let provider = ""
+    let props: Vec<str> = []
+    for i in 1u64..args.len() {
+        let a = args[i].clone()
+        if provider.is_empty() && !a.starts_with("-") {
+            provider = a
+        } else {
+            props.push(a)
+        }
+    }
+    CliCommand.Statusline { provider, props }
+}
+
+/// Mutable accumulator for prompt property flags.
+struct PromptOptions {
+    right: bool = false
+    continuation: bool = false
+    profile: str = ""
+    status: Option<u64> = .None
+    duration_ms: Option<u64> = .None
+    jobs: Option<u64> = .None
+    path: Option<str> = .None
+    shell: Option<str> = .None
+    keymap: str = ""
+    terminal_width: Option<u64> = .None
+    no_color: bool = false
+}
+
+/// Parse property flags (e.g. from `explain --status 1`) starting at `start`.
+pub fn parse_prompt_args(move args: Vec<str>, start: u64) -> CliCommand {
+    let o = PromptOptions {}
+    let i = start
+    while i < args.len() {
+        let consumed = apply_prompt_flag(mut o, args, i)
+        i += if consumed == 0u64 { 1u64 } else { consumed }
+    }
+    CliCommand.Prompt {
+        right: o.right,
+        continuation: o.continuation,
+        profile: o.profile,
+        status: o.status,
+        duration_ms: o.duration_ms,
+        jobs: o.jobs,
+        path: o.path,
+        shell: o.shell,
+        keymap: o.keymap,
+        terminal_width: o.terminal_width,
+        no_color: o.no_color,
+    }
+}
+
+/// Apply the flag at `args[i]` to `o`; returns the number of arguments consumed
+/// (0 when unrecognised, so the caller advances by one).
+priv fn apply_prompt_flag(mut o: PromptOptions, args: Vec<str>, i: u64) -> u64 {
+    let a = args[i].clone()
+    let n = apply_prompt_bool_flag(mut o, a)
+    if n > 0u64 { return n }
+    let n2 = apply_prompt_numeric_flag(mut o, args, i, a)
+    if n2 > 0u64 { return n2 }
+    let n3 = apply_prompt_string_flag(mut o, args, i, a)
+    if n3 > 0u64 { return n3 }
+    apply_prompt_passthrough_flag(args, i, a)
+}
+
+priv fn apply_prompt_bool_flag(mut o: PromptOptions, a: str) -> u64 {
+    if a == "--right" { o.right = true; return 1u64 }
+    if a == "--continuation" { o.continuation = true; return 1u64 }
+    if a == "--no-color" { o.no_color = true; return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_numeric_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    let n = apply_prompt_status_flag(mut o, args, i, a)
+    if n > 0u64 { return n }
+    let n2 = apply_prompt_duration_flag(mut o, args, i, a)
+    if n2 > 0u64 { return n2 }
+    let n3 = apply_prompt_jobs_flag(mut o, args, i, a)
+    if n3 > 0u64 { return n3 }
+    apply_prompt_width_flag(mut o, args, i, a)
+}
+
+priv fn apply_prompt_status_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--status" || a == "-s" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.status = try_u64(args[i + 1u64])
+        return 2u64
+    }
+    if a.starts_with("--status=") { o.status = try_u64(a[9u64..a.len()]); return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_duration_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--cmd-duration" || a == "-d" || a == "--duration" || a == "--execution-time" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.duration_ms = try_u64(args[i + 1u64])
+        return 2u64
+    }
+    if a.starts_with("--cmd-duration=") { o.duration_ms = try_u64(a[15u64..a.len()]); return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_jobs_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--jobs" || a == "-j" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.jobs = try_u64(args[i + 1u64])
+        return 2u64
+    }
+    if a.starts_with("--jobs=") { o.jobs = try_u64(a[7u64..a.len()]); return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_width_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--terminal-width" || a == "-w" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.terminal_width = try_u64(args[i + 1u64])
+        return 2u64
+    }
+    if a.starts_with("--terminal-width=") { o.terminal_width = try_u64(a[17u64..a.len()]); return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_string_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    let n = apply_prompt_profile_flag(mut o, args, i, a)
+    if n > 0u64 { return n }
+    let n2 = apply_prompt_path_flag(mut o, args, i, a)
+    if n2 > 0u64 { return n2 }
+    apply_prompt_shell_flag(mut o, args, i, a)
+}
+
+priv fn apply_prompt_profile_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--profile" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.profile = args[i + 1u64].clone()
+        return 2u64
+    }
+    if a.starts_with("--profile=") { o.profile = a[10u64..a.len()].clone(); return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_path_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--path" || a == "-p" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.path = .Some(args[i + 1u64].clone())
+        return 2u64
+    }
+    if a.starts_with("--path=") { o.path = .Some(a[7u64..a.len()].clone()); return 1u64 }
+    if a == "-P" || a == "--logical-path" {
+        if i + 1u64 < args.len() { return 2u64 }
+        return 1u64
+    }
+    if a.starts_with("--logical-path=") { return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_shell_flag(mut o: PromptOptions, args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--shell" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.shell = .Some(args[i + 1u64].clone())
+        return 2u64
+    }
+    if a.starts_with("--shell=") { o.shell = .Some(a[8u64..a.len()].clone()); return 1u64 }
+    if a == "--keymap" || a == "-k" {
+        if i + 1u64 >= args.len() { return 0u64 }
+        o.keymap = args[i + 1u64].clone()
+        return 2u64
+    }
+    if a.starts_with("--keymap=") { o.keymap = a[9u64..a.len()].clone(); return 1u64 }
+    0u64
+}
+
+priv fn apply_prompt_passthrough_flag(args: Vec<str>, i: u64, a: str) -> u64 {
+    if a == "--pipestatus" {
+        if i + 1u64 < args.len() { return 2u64 }
+        return 1u64
+    }
+    if a.starts_with("--pipestatus=") { return 1u64 }
+    0u64
+}
+
+/// Convenience for explain/timings/statusline: parse a raw props vector.
+pub fn parse_props(move props: Vec<str>) -> CliCommand {
+    parse_prompt_args(move props, 0u64)
+}
+
+priv fn try_u64(s: str) -> Option<u64> {
+    (try std.num.parse_u64(s)).ok()
+}

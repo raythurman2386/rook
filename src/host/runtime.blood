@@ -1,0 +1,159 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Host runtime glue: environment/config loading, context construction and gather orchestration.
+namespace rook
+
+priv fn env_map() -> std.sys.EnvMap needs { std.sys.Env } {
+    std.sys.Env.snapshot()
+}
+
+priv fn config_path(env: std.sys.EnvMap) -> str {
+    let explicit = env.get("ROOK_CONFIG") ?? ""
+    if !explicit.is_empty() { return explicit }
+    let star = env.get("STARSHIP_CONFIG") ?? ""
+    if !star.is_empty() { return star }
+    let xdg = env.get("XDG_CONFIG_HOME") ?? ""
+    if !xdg.is_empty() { return "$xdg/rook.toml" }
+    let home = env.get("HOME") ?? ""
+    "$home/.config/rook.toml"
+}
+
+priv fn load_raw_config(env: std.sys.EnvMap) -> Option<str> needs { std.sys.Fs } {
+    let path = config_path(env)
+    try { Option.Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { .. } => .None,
+        std.Malformed { .. } => .None,
+    }
+}
+
+priv fn load_config(env: std.sys.EnvMap, extra_overlay: Option<str>) -> Config needs { std.sys.Fs, std.sys.Stdio } {
+    let cfg = parse_config("", "<default>") ?? fallback_config()
+    if load_raw_config(env) is .Some(text) {
+        let path = config_path(env)
+        let merged: Result<Config, toml.Error> = try overlay_config(cfg.clone(), text, path.clone())
+        match merged {
+            .Ok(c) => cfg = c,
+            .Err(e) => warn_err("rook: failed to parse config '$path': $e"),
+        }
+    }
+    if extra_overlay is .Some(extra) {
+        let merged2: Result<Config, toml.Error> = try overlay_config(cfg.clone(), extra, "<cli>")
+        match merged2 {
+            .Ok(c) => cfg = c,
+            .Err(e) => warn_err("rook: failed to parse config overlay: $e"),
+        }
+    }
+    cfg
+}
+
+priv fn build_context(
+    status: Option<u64>,
+    duration_ms: Option<u64>,
+    jobs: Option<u64>,
+    path: Option<str>,
+    shell: Option<str>,
+    terminal_width: Option<u64>,
+    no_color: bool,
+) -> Context needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let env = env_map()
+    let cwd_str = if path is .Some(p) {
+        p.clone()
+    } else {
+        try { std.sys.Fs.resolve(".")? } catch { std.sys.IoError { .. } => env.get("PWD") ?? "/" }
+    }
+    let st = if status is .Some(s) {
+        s
+    } else {
+        (try std.num.parse_u64(env.get("ROOK_STATUS") ?? "0")).ok() ?? 0u64
+    }
+    let dur = if duration_ms is .Some(d) {
+        d
+    } else {
+        (try std.num.parse_u64(env.get("ROOK_DURATION") ?? "0")).ok() ?? 0u64
+    }
+    let jb = if jobs is .Some(j) {
+        j
+    } else {
+        (try std.num.parse_u64(env.get("ROOK_JOBS") ?? "0")).ok() ?? 0u64
+    }
+    let sh = if shell is .Some(sname) && !sname.is_empty() {
+        sname.clone()
+    } else {
+        env.get("ROOK_SHELL") ?? env.get("STARSHIP_SHELL") ?? "bash"
+    }
+    let width: u64 = if terminal_width is .Some(w) && w > 0u64 {
+        w
+    } else {
+        let cols = env.get("COLUMNS") ?? ""
+        let parsed = (try std.num.parse_u64(cols)).ok() ?? 80u64
+        if parsed == 0u64 { 80u64 } else { parsed }
+    }
+    let now_ms: u64 = (std.time.wall_ns() / 1_000_000).to_u64()
+    let c = Context.default()
+    c.cwd = cwd_str
+    c.home = env.get("HOME") ?? ""
+    c.status = if st > 255u64 { 255u8 } else { st.to_u8() }
+    c.duration_ms = dur
+    c.jobs = jb
+    c.shell = sh
+    c.now_ms = now_ms
+    c.clock_text = ""
+    c.right = false
+    c.keymap = ""
+    c.no_color = no_color
+    c.terminal_width = width
+    c.env = env
+    c.versions = Map.new<str, str>()
+    c.facts = Map.new<str, str>()
+    c
+}
+
+priv fn complete_context(
+    ctx: Context,
+    move cfg: Config,
+    profile: str,
+    needed: Vec<str>,
+    extra_facts: Option<Map<str, str>>,
+    right: bool,
+) -> (Context, Config, Detection, bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let want_status = format_mentions_git_status(cfg, profile, right)
+    let det = detect_with_options(ctx.cwd, want_status)
+    let f0 = Map.new<str, str>()
+    let versions = gather_versions(ctx, cfg, det, needed, mut f0)
+    let facts = gather_facts(ctx, cfg, det, mut versions, needed)
+    for k in f0.keys_view() {
+        let .Some(v) = f0.get_cloned(k) else { continue }
+        facts.insert(k.clone(), v)
+    }
+    if extra_facts is .Some(extra) {
+        for k in extra.keys_view() {
+            let .Some(v) = extra.get_cloned(k) else { continue }
+            facts.insert(k.clone(), v)
+        }
+    }
+    let c = ctx.clone()
+    c.versions = versions
+    c.facts = facts
+    c.hostname = c.facts.get_cloned("hostname") ?? (Context.get(ctx, "HOSTNAME") ?? "")
+    c.localip = c.facts.get_cloned("localip") ?? ""
+    c.username = c.facts.get_cloned("username") ?? (Context.get(ctx, "USER") ?? "")
+    c.right = right || c.right
+
+    if need_module(cfg, needed, "time") {
+        let tm = Config.module(cfg, "time")
+        let use_12hr = tm.bool("use_12hr", false)
+        let t = std.sys.Clock.wall()
+        let local_dt = try { std.time.local(t)? } catch { std.sys.IoError { .. } => std.time.utc(t) }
+        if use_12hr {
+            let hms = std.time.format_civil(local_dt, "%H:%M:%S")
+            c.clock_text = format_hms_12h(hms)
+        } else {
+            let tf = normalize_time_format(tm.str("time_format", "%T"))
+            c.clock_text = std.time.format_civil(local_dt, tf)
+        }
+    }
+    let term = c.env.get("TERM") ?? ""
+    let color = !c.no_color && c.env.get("NO_COLOR").is_none() && term != "dumb"
+    (c, cfg, det, color)
+}
+

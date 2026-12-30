@@ -1,0 +1,134 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Preset config: grok_night (captured from Starship v1.28.1).
+namespace rook
+
+pub fn preset_grok_night() -> str {
+    r##"# Grok Night — near-black high-contrast dark-mode preset for rook
+"$schema" = 'https://starship.rs/config-schema.json'
+
+palette = 'grok_night'
+add_newline = true
+
+format = """
+$os\
+$directory\
+$git_branch\
+$git_status\
+$git_state\
+$blood\
+$rust\
+$nodejs\
+$python\
+$golang\
+$bun\
+$package\
+$cmd_duration\
+$line_break\
+$jobs\
+$status\
+$character"""
+
+right_format = "$time"
+
+[palettes.grok_night]
+canvas = '#0e0e0e'
+frame = '#161616'
+card = '#1a1a1a'
+surface = '#242424'
+ink = '#e1e1e1'
+muted = '#8a8f98'
+accent = '#7aa2f7'
+gold = '#e0af68'
+magenta = '#bb9af7'
+green = '#73daca'
+red = '#f7768e'
+
+[os]
+disabled = true
+style = 'bold ink'
+format = '[$symbol]($style) '
+
+[directory]
+style = 'bold accent'
+read_only = ' 🔒'
+read_only_style = 'bold red'
+format = '[$path]($style)[$read_only]($read_only_style) '
+truncation_length = 3
+truncation_symbol = '…/'
+
+[git_branch]
+symbol = ' '
+style = 'bold magenta'
+format = 'on [$symbol$branch]($style) '
+
+[git_status]
+style = 'bold red'
+format = '([\[$all_status$ahead_behind\]]($style) )'
+
+[git_state]
+style = 'bold gold'
+format = '\([$state( $progress_current/$progress_total)]($style)\) '
+
+[blood]
+symbol = '🩸 '
+style = 'bold red'
+format = 'via [$symbol($version )]($style)'
+
+[rust]
+symbol = '🦀 '
+style = 'bold red'
+format = 'via [$symbol($version )]($style)'
+
+[nodejs]
+symbol = ' '
+style = 'bold green'
+format = 'via [$symbol($version )]($style)'
+
+[python]
+symbol = '🐍 '
+style = 'bold gold'
+format = 'via [${symbol}${pyenv_prefix}(${version} )(\($virtualenv\) )]($style)'
+
+[golang]
+symbol = '🐹 '
+style = 'bold accent'
+format = 'via [$symbol($version )]($style)'
+
+[bun]
+symbol = '🥟 '
+style = 'bold ink'
+format = 'via [$symbol($version )]($style)'
+
+[package]
+symbol = '📦 '
+style = 'bold gold'
+format = 'is [$symbol$version]($style) '
+
+[cmd_duration]
+min_time = 2000
+style = 'bold gold'
+format = 'took [$duration]($style) '
+
+[time]
+disabled = false
+time_format = '%R'
+style = 'muted bg:frame'
+format = '[ $time ]($style)'
+
+[jobs]
+style = 'bold accent'
+format = '[$symbol$number]($style) '
+
+[status]
+disabled = false
+symbol = '✗ '
+style = 'bold red'
+format = '[$symbol$status]($style) '
+
+[character]
+success_symbol = '[❯](bold accent)'
+error_symbol = '[❯](bold red)'
+vimcmd_symbol = '[❮](bold gold)'
+"##
+}

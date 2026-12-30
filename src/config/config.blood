@@ -1,0 +1,415 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Starship-compatible TOML configuration with Starship's default settings.
+namespace rook
+
+pub struct ModuleConfig {
+    pub options: Map<str, toml.Value> = Map.new<str, toml.Value>()
+}
+
+pub fn ModuleConfig.has(m: ModuleConfig, key: str) -> bool {
+    m.options.contains(key)
+}
+
+pub fn ModuleConfig.str(m: ModuleConfig, key: str, fallback: str) -> str {
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Str { v }) => v,
+        _ => fallback,
+    }
+}
+
+pub fn ModuleConfig.bool(m: ModuleConfig, key: str, fallback: bool) -> bool {
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Bool { v }) => v,
+        _ => fallback,
+    }
+}
+
+pub fn ModuleConfig.int(m: ModuleConfig, key: str, fallback: u64) -> u64 {
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Int { v }) if v >= 0 => v.to_u64(),
+        _ => fallback,
+    }
+}
+
+pub fn ModuleConfig.float(m: ModuleConfig, key: str, fallback: f64) -> f64 {
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Float { v }) => v,
+        .Some(toml.Value.Int { v }) => v.to_f64(),
+        _ => fallback,
+    }
+}
+
+pub fn ModuleConfig.list(m: ModuleConfig, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Array { items }) => {
+            for item in move items {
+                if item is toml.Value.Str { v } { out.push(v) }
+            }
+        }
+        _ => (),
+    }
+    out
+}
+
+pub fn ModuleConfig.table(m: ModuleConfig, key: str) -> Option<Map<str, str>> {
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Table { entries }) => {
+            let map = Map.new<str, str>()
+            for e in entries {
+                if e.value is toml.Value.Str { v } { map.insert(e.key.clone(), v.clone()) }
+            }
+            .Some(map)
+        }
+        _ => .None,
+    }
+}
+
+/// Array-of-tables options (e.g. `[[battery.display]]`, `[[claude_context.display]]`).
+pub fn ModuleConfig.array_tables(m: ModuleConfig, key: str) -> Vec<ModuleConfig> {
+    let out: Vec<ModuleConfig> = []
+    match m.options.get_cloned(key) {
+        .Some(toml.Value.Array { items }) => {
+            for item in move items {
+                if item is toml.Value.Table { entries } {
+                    let opts = Map.new<str, toml.Value>()
+                    for e in move entries { opts.insert(e.key, e.value) }
+                    out.push(ModuleConfig { options: opts })
+                }
+            }
+        }
+        _ => (),
+    }
+    out
+}
+
+pub struct Config {
+    pub format: str
+    pub format_specified: bool = false
+    pub right_format: str
+    pub right_format_specified: bool = false
+    pub continuation_prompt: str
+    pub continuation_prompt_specified: bool = false
+    pub add_newline: bool
+    pub add_newline_specified: bool = false
+    pub scan_timeout: u64
+    pub scan_timeout_specified: bool = false
+    pub command_timeout: u64
+    pub command_timeout_specified: bool = false
+    pub follow_symlinks: bool
+    pub follow_symlinks_specified: bool = false
+    pub palette: str
+    pub palette_specified: bool = false
+    pub palettes: Map<str, Map<str, str>>
+    pub modules: Map<str, ModuleConfig>
+    pub profiles: Map<str, str>
+    pub source: str
+}
+
+pub fn Config.module(c: Config, name: str) -> ModuleConfig {
+    c.modules.get_cloned(name) ?? ModuleConfig {}
+}
+
+/// Explicit `disabled` option (false when unset). Use `module_disabled` for the
+/// effective state including module defaults.
+pub fn Config.disabled(c: Config, name: str) -> bool {
+    Config.module(c, name).bool("disabled", false)
+}
+
+pub fn Config.palette_colors(c: Config) -> Map<str, str> {
+    c.palettes.get_cloned(c.palette) ?? Map.new<str, str>()
+}
+
+/// Parse a TOML config string layered over `DEFAULT_CONFIG`.
+pub fn parse_config(text: str, move source: str) -> Config fails { toml.Error } {
+    let cfg = parse_config_fragment(DEFAULT_CONFIG)?
+    merge_config(move cfg, parse_config_fragment(text)?, move source)
+}
+
+/// Layer a TOML overlay on top of an already-built `Config` (e.g. preset + user file).
+pub fn overlay_config(move base: Config, text: str, move source: str) -> Config fails { toml.Error } {
+    let over = parse_config_fragment(text)?
+    merge_config(move base, over, move source)
+}
+
+/// Parse a standalone TOML fragment into a `Config` (unspecified keys stay empty).
+priv fn parse_config_fragment(text: str) -> Config fails { toml.Error } {
+    let doc = toml.parse(text)?
+    let cfg = Config {
+        format: ""
+        right_format: ""
+        continuation_prompt: ""
+        add_newline: true
+        scan_timeout: 0
+        command_timeout: 0
+        follow_symlinks: true
+        palette: ""
+        palettes: Map.new<str, Map<str, str>>()
+        modules: Map.new<str, ModuleConfig>()
+        profiles: Map.new<str, str>()
+        source: ""
+    }
+    match doc {
+        toml.Value.Table { entries } => {
+            for e in move entries {
+                let k = e.key
+                if apply_top_value(mut cfg, k, e.value) { continue }
+                if e.value is toml.Value.Table { entries: mod_entries } {
+                    apply_module_table(mut cfg, k, move mod_entries)
+                }
+            }
+        }
+        _ => (),
+    }
+    cfg
+}
+
+/// Apply a top-level scalar/table key; returns true when `k` was recognised.
+priv fn apply_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "$$schema" || k.starts_with("__") { return true }
+    if apply_string_top_value(mut cfg, k, v) { return true }
+    if apply_bool_int_top_value(mut cfg, k, v) { return true }
+    apply_table_top_value(mut cfg, k, v)
+}
+
+priv fn opt_str(v: toml.Value) -> Option<str> {
+    match v {
+        toml.Value.Str { v: val } => .Some(val.clone()),
+        _ => .None,
+    }
+}
+
+priv fn opt_bool(v: toml.Value) -> Option<bool> {
+    match v {
+        toml.Value.Bool { v: val } => .Some(val),
+        _ => .None,
+    }
+}
+
+priv fn opt_u64(v: toml.Value) -> Option<u64> {
+    match v {
+        toml.Value.Int { v: val } if val >= 0 => .Some(val.to_u64()),
+        _ => .None,
+    }
+}
+
+priv fn apply_string_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "format" {
+        if opt_str(v) is .Some(val) { cfg.format = val; cfg.format_specified = true }
+        return true
+    }
+    if k == "right_format" {
+        if opt_str(v) is .Some(val) { cfg.right_format = val; cfg.right_format_specified = true }
+        return true
+    }
+    if k == "continuation_prompt" {
+        if opt_str(v) is .Some(val) { cfg.continuation_prompt = val; cfg.continuation_prompt_specified = true }
+        return true
+    }
+    if k == "palette" {
+        if opt_str(v) is .Some(val) { cfg.palette = val; cfg.palette_specified = true }
+        return true
+    }
+    false
+}
+
+priv fn apply_bool_int_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "add_newline" {
+        if opt_bool(v) is .Some(val) { cfg.add_newline = val; cfg.add_newline_specified = true }
+        return true
+    }
+    if k == "follow_symlinks" {
+        if opt_bool(v) is .Some(val) { cfg.follow_symlinks = val; cfg.follow_symlinks_specified = true }
+        return true
+    }
+    if k == "scan_timeout" {
+        if opt_u64(v) is .Some(val) { cfg.scan_timeout = val; cfg.scan_timeout_specified = true }
+        return true
+    }
+    if k == "command_timeout" {
+        if opt_u64(v) is .Some(val) { cfg.command_timeout = val; cfg.command_timeout_specified = true }
+        return true
+    }
+    false
+}
+
+priv fn apply_table_top_value(mut cfg: Config, k: str, v: toml.Value) -> bool {
+    if k == "palettes" {
+        match v {
+            toml.Value.Table { entries: palettes } => parse_palettes(mut cfg, palettes)
+            _ => ()
+        }
+        return true
+    }
+    if k == "profiles" {
+        match v {
+            toml.Value.Table { entries: profs } => parse_profiles(mut cfg, profs)
+            _ => ()
+        }
+        return true
+    }
+    false
+}
+
+priv fn parse_palettes(mut cfg: Config, palettes: Vec<toml.Entry>) {
+    for p in palettes {
+        if p.value is toml.Value.Table { entries: colors } {
+            let map = Map.new<str, str>()
+            for c in colors {
+                if c.value is toml.Value.Str { v } { map.insert(c.key.clone(), v.clone()) }
+            }
+            cfg.palettes.insert(p.key.clone(), map)
+        }
+    }
+}
+
+priv fn parse_profiles(mut cfg: Config, profs: Vec<toml.Entry>) {
+    for p in profs {
+        let pkey = p.key.clone()
+        match p.value {
+            toml.Value.Str { v } => { cfg.profiles.insert(pkey, v.clone()) },
+            toml.Value.Table { entries: fields } => {
+                for f in fields {
+                    if f.value is toml.Value.Str { v } {
+                        cfg.profiles.insert("${pkey}.${f.key}", v.clone())
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+priv fn apply_module_table(mut cfg: Config, k: str, move mod_entries: Vec<toml.Entry>) {
+    if k == "env_var" || k == "custom" {
+        let base_opts = Map.new<str, toml.Value>()
+        for me in move mod_entries {
+            let sub_key = me.key.clone()
+            match move me.value {
+                toml.Value.Table { entries: sub } => {
+                    let sub_m = ModuleConfig {}
+                    for se in move sub { sub_m.options.insert(se.key, se.value) }
+                    cfg.modules.insert("$k.$sub_key", sub_m)
+                }
+                other => base_opts.insert(sub_key, other),
+            }
+        }
+        if base_opts.len() > 0u64 {
+            cfg.modules.insert(k.clone(), ModuleConfig { options: base_opts })
+        }
+        return
+    }
+    let m = ModuleConfig {}
+    for me in move mod_entries { m.options.insert(me.key.clone(), me.value.clone()) }
+    cfg.modules.insert(k.clone(), move m)
+}
+
+priv fn merge_config(move base: Config, move over: Config, move source: str) -> Config {
+    let cfg = base
+    merge_format_settings(mut cfg, over)
+    merge_behavior_settings(mut cfg, over)
+    merge_palette_settings(mut cfg, over)
+    merge_profile_settings(mut cfg, over)
+    merge_module_settings(mut cfg, over)
+    cfg.source = source
+    cfg
+}
+
+priv fn merge_format_settings(mut cfg: Config, over: Config) {
+    if over.format_specified { cfg.format = over.format.clone(); cfg.format_specified = true }
+    if over.right_format_specified { cfg.right_format = over.right_format.clone(); cfg.right_format_specified = true }
+    if over.continuation_prompt_specified { cfg.continuation_prompt = over.continuation_prompt.clone(); cfg.continuation_prompt_specified = true }
+}
+
+priv fn merge_behavior_settings(mut cfg: Config, over: Config) {
+    if over.add_newline_specified { cfg.add_newline = over.add_newline; cfg.add_newline_specified = true }
+    if over.follow_symlinks_specified { cfg.follow_symlinks = over.follow_symlinks; cfg.follow_symlinks_specified = true }
+    if over.scan_timeout_specified { cfg.scan_timeout = over.scan_timeout; cfg.scan_timeout_specified = true }
+    if over.command_timeout_specified { cfg.command_timeout = over.command_timeout; cfg.command_timeout_specified = true }
+}
+
+priv fn merge_palette_settings(mut cfg: Config, over: Config) {
+    if over.palette_specified { cfg.palette = over.palette.clone(); cfg.palette_specified = true }
+    for name in over.palettes.keys_view() {
+        let .Some(colors) = over.palettes.get_cloned(name) else { continue }
+        cfg.palettes.insert(name.clone(), colors)
+    }
+}
+
+priv fn merge_profile_settings(mut cfg: Config, over: Config) {
+    for key in over.profiles.keys_view() {
+        let .Some(fmt) = over.profiles.get_cloned(key) else { continue }
+        cfg.profiles.insert(key.clone(), fmt)
+    }
+}
+
+priv fn merge_module_settings(mut cfg: Config, over: Config) {
+    for name in over.modules.keys_view() {
+        let .Some(m) = over.modules.get_cloned(name) else { continue }
+        if cfg.modules.get_cloned(name) is .Some(existing) {
+            let merged = existing
+            for key in m.options.keys_view() {
+                let .Some(v) = m.options.get_cloned(key) else { continue }
+                merged.options.insert(key.clone(), v)
+            }
+            cfg.modules.insert(name.clone(), merged)
+        } else {
+            cfg.modules.insert(name.clone(), m)
+        }
+    }
+}
+
+/// Non-failing minimal config used if even the embedded default cannot parse.
+pub fn fallback_config() -> Config {
+    Config {
+        format: r#"$status$directory$git_branch$git_status$line_break$character"#
+        right_format: ""
+        continuation_prompt: "[∙](bright-black) "
+        add_newline: true
+        add_newline_specified: true
+        scan_timeout: 30
+        command_timeout: 500
+        follow_symlinks: true
+        palette: ""
+        palettes: Map.new<str, Map<str, str>>()
+        modules: Map.new<str, ModuleConfig>()
+        profiles: Map.new<str, str>()
+        source: "<fallback>"
+    }
+}
+
+/// Format a value as a TOML string literal (falls back to single quotes).
+pub fn toml_string_literal(s: str) -> str {
+    let fallback = "'$s'"
+    toml.set_string_with("k = ''", "k", s, toml.Spec.V1_1) ?? fallback
+}
+
+/// Extract the first top-level `key = ...` line from TOML text.
+pub fn extract_top_value(text: str, key: str) -> str {
+    for line in text.lines() {
+        let t = line.trim().clone()
+        if t.starts_with(key) {
+            let rest = t[key.len()..t.len()].trim().clone()
+            if rest.starts_with("=") { return line.clone() }
+        }
+    }
+    ""
+}
+
+/// Extract a `[section]` block (header + body) from TOML text.
+pub fn extract_section(text: str, key: str) -> str {
+    let header = "[$key]"
+    let out = ""
+    let inside = false
+    for line in text.lines() {
+        let t = line.trim().clone()
+        if t == header { inside = true; out.push(line); out.push("\n"); continue }
+        if inside {
+            if t.starts_with("[") && t.ends_with("]") { break }
+            out.push(line)
+            out.push("\n")
+        }
+    }
+    out
+}

@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Starship-compatible language and tool module registry (pure).
+/// Each module detects by files/extensions/folders/env vars, then renders its tool version.
+namespace rook
+
+pub const TOOL_MODULES: [str; 54] = [
+    "blood", "buf", "bun", "c", "cmake", "cobol", "cpp", "crystal", "daml", "dart",
+    "deno", "dotnet", "elixir", "elm", "erlang", "fennel", "fortran", "gleam", "golang",
+    "gradle", "haskell", "haxe", "helm", "java", "julia", "kotlin", "lua", "maven", "mojo",
+    "nim", "nodejs", "ocaml", "odin", "opa", "perl", "php", "pixi", "purescript", "python",
+    "quarto", "raku", "red", "rlang", "ruby", "rust", "scala", "solidity", "swift",
+    "terraform", "typst", "vlang", "vagrant", "xmake", "zig",
+]
+
+pub fn is_tool_module(name: str) -> bool {
+    for n in TOOL_MODULES {
+        if n == name { return true }
+    }
+    false
+}

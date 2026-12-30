@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Host stdout/stderr helpers shared by command handlers.
+namespace rook
+
+priv fn write_str(s: str) -> bool needs { std.sys.Stdio } {
+    let b = std.bytes.of_str(s)
+    try { std.sys.Stdio.write_out_or_broken_pipe(b.view_of())? } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn write_line(s: str) -> bool needs { std.sys.Stdio } {
+    write_str("$s\n")
+}
+
+priv fn warn_err(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(s)
+}
+

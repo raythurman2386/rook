@@ -34,12 +34,6 @@ pub fn Detection.empty() -> Detection {
     Detection {}
 }
 
-/// Inspect one directory (one `Fs.list`) and, if present, its Git repository.
-/// I/O errors are treated as "no detection" so a prompt never fails to render.
-pub fn detect(cwd: str) -> Detection needs { std.sys.Fs } {
-    detect_with_options(cwd, true)
-}
-
 /// Like `detect`, but skips the full worktree status scan unless `with_status` is true.
 /// Branch, commit, state and repo-root discovery remain cheap (no worktree walk).
 pub fn detect_with_options(cwd: str, with_status: bool) -> Detection needs { std.sys.Fs } {
@@ -179,39 +173,32 @@ priv fn read_lines_quiet(path: str) -> u64 needs { std.sys.Fs } {
 /// Returns true when no positive rule is configured, or when any positive rule
 /// matches and no negative rule matches.
 pub fn matches_detect(m: ModuleConfig, files: Vec<str>, folders: Vec<str>) -> bool {
-    let positives = ModuleConfig.list(m, "detect_files")
-    let extensions = ModuleConfig.list(m, "detect_extensions")
-    let dirs = ModuleConfig.list(m, "detect_folders")
+    let hits = DetectHits {}
+    scan_rules(mut hits, ModuleConfig.list(m, "detect_files"), files, false)
+    scan_rules(mut hits, ModuleConfig.list(m, "detect_extensions"), files, true)
+    scan_rules(mut hits, ModuleConfig.list(m, "detect_folders"), folders, false)
+    (!hits.has_positive || hits.positive_hit) && !hits.negative_hit
+}
 
-    let has_positive = false
-    let positive_hit = false
-    let negative_hit = false
+@derive(Copy)
+struct DetectHits {
+    has_positive: bool = false
+    positive_hit: bool = false
+    negative_hit: bool = false
+}
 
-    for rule in positives {
-        if rule.starts_with("!") {
-            if any_name_matches(files, rule[1u64..rule.len()]) { negative_hit = true }
+priv fn scan_rules(mut hits: DetectHits, rules: Vec<str>, names: Vec<str>, as_extension: bool) {
+    for rule in rules {
+        let negated = rule.starts_with("!")
+        let pattern = if negated { rule[1u64..rule.len()].clone() } else { rule.clone() }
+        let matched = if as_extension { any_extension_matches(names, pattern) } else { any_name_matches(names, pattern) }
+        if negated {
+            if matched { hits.negative_hit = true }
         } else {
-            has_positive = true
-            if any_name_matches(files, rule) { positive_hit = true }
+            hits.has_positive = true
+            if matched { hits.positive_hit = true }
         }
     }
-    for rule in extensions {
-        if rule.starts_with("!") {
-            if any_extension_matches(files, rule[1u64..rule.len()]) { negative_hit = true }
-        } else {
-            has_positive = true
-            if any_extension_matches(files, rule) { positive_hit = true }
-        }
-    }
-    for rule in dirs {
-        if rule.starts_with("!") {
-            if any_name_matches(folders, rule[1u64..rule.len()]) { negative_hit = true }
-        } else {
-            has_positive = true
-            if any_name_matches(folders, rule) { positive_hit = true }
-        }
-    }
-    (!has_positive || positive_hit) && !negative_hit
 }
 
 priv fn any_name_matches(names: Vec<str>, target: str) -> bool {

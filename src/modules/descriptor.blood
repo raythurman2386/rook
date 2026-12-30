@@ -1,0 +1,80 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Module classification and descriptor metadata: the single metadata seam for
+/// module gating dispatch, documentation and extension.
+namespace rook
+
+/// Cohesive behaviour group used to route activity checks and describe modules.
+@derive(Copy)
+pub enum ModuleCategory {
+    /// Always-on structural modules (`directory`, `character`, `line_break`, ...).
+    Layout
+    /// Command-outcome modules (`status`, `cmd_duration`, `jobs`).
+    PromptState
+    /// User/host identity modules.
+    Identity
+    /// Version-control modules and the `vcs` aggregator.
+    Vcs
+    /// Cloud, container-runtime and directory-environment config modules.
+    Cloud
+    /// Language/environment manager and manifest-backed modules.
+    Environments
+    /// Machine/container introspection modules.
+    System
+    /// Aggregated user-defined modules (`env_var`, `custom`).
+    Aggregate
+    /// Claude Code statusline modules.
+    Claude
+    /// Language/tool version modules (54 entries in `tools.blood`).
+    Tool
+    /// No category (unknown module name).
+    Unknown
+}
+
+/// Metadata snapshot for one module. Derived from static tables so callers have
+/// one descriptor seam instead of reaching into scattered registries.
+pub struct ModuleDescriptor {
+    pub name: str
+    pub category: ModuleCategory
+    pub description: str
+    pub default_format: str
+    pub default_symbol: str
+    pub default_style: str
+    pub default_disabled: bool
+}
+
+/// Classify a module name. Special dispatch names are matched before the tool
+/// registry so modules such as `pixi` keep their specialised gating.
+pub fn module_category(name: str) -> ModuleCategory {
+    let cat = match name {
+        "line_break" | "character" | "fill" | "directory" | "os" | "shell" | "time" => .Layout,
+        "status" | "cmd_duration" | "jobs" => .PromptState,
+        "username" | "hostname" | "localip" | "shlvl" | "sudo" => .Identity,
+        "vcsh" | "vcs" | "fossil_branch" | "fossil_metrics" | "git_branch" | "git_commit"
+        | "git_state" | "git_metrics" | "git_status" | "hg_branch" | "hg_state"
+        | "pijul_channel" | "jj_bookmark" | "jj_change" | "jj_metrics" | "jj_status" => .Vcs,
+        "kubernetes" | "nats" | "docker_context" | "aws" | "gcloud" | "openstack"
+        | "azure" | "scaleway" | "direnv" | "pulumi" => .Cloud,
+        "package" | "guix_shell" | "nix_shell" | "conda" | "pixi" | "meson" | "spack"
+        | "mise" => .Environments,
+        "battery" | "container" | "netns" | "memory_usage" | "singularity" => .System,
+        "env_var" | "custom" => .Aggregate,
+        "claude_context" | "claude_cost" | "claude_model" => .Claude,
+        _ => .Unknown,
+    }
+    if cat is ModuleCategory.Unknown && is_tool_module(name) { return .Tool }
+    cat
+}
+
+/// Build the metadata descriptor for `name` (empty metadata when unknown).
+pub fn module_descriptor(name: str) -> ModuleDescriptor {
+    ModuleDescriptor {
+        name: name.clone()
+        category: module_category(name)
+        description: module_description(name)
+        default_format: module_default_format(name)
+        default_symbol: module_default_symbol(name)
+        default_style: module_default_style(name)
+        default_disabled: module_default_disabled(name)
+    }
+}

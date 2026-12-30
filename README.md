@@ -221,7 +221,7 @@ error_symbol = "[❯](bold red)"
 ```bash
 blood lint src          # 0 findings
 blood check src         # type + ownership + effects check
-blood test src          # 53 tests (unit + std.Tape property tests with shrinking)
+blood test src          # 93 tests (unit, property, golden and MemFs host tests)
 blood build rook.main --release -o ./target/rook
 ./tools/verify.sh       # lint + check + tests + release build + CLI/shell smoke tests
 ```
@@ -230,31 +230,27 @@ blood build rook.main --release -o ./target/rook
 
 ```text
 src/
-  context.blood       pure prompt inputs (Context, Target)
-  style.blood         pure Starship style strings -> ANSI SGR + shell escape wrapping
-  format.blood        pure format-string renderer ($vars, [..](..), (..), escapes)
-  config.blood        pure TOML config parse/overlay + Starship default configs
-  detect.blood        Fs + Git/VCS detection (no subprocesses)
-  tools.blood         language/tool module registry (54 tool modules, pure)
-  specials.blood      special-module defaults + cloud/OS/direnv JSON/YAML parsers (pure)
-  module_vars.blood   per-module variable tables (pure)
-  modules.blood       module registry, activity gating, rendering, aggregates (pure)
-  prompt.blood        top-level prompt assembly, $all expansion, $fill (pure)
-  presets.blood       14 built-in presets (12 Starship + grok-day & grok-night)
-  cli.blood           pure CLI parser (all Starship subcommands/flags)
-  init_scripts.blood  init/completions scripts for 10 shells
-  util.blood          pure truncation, version parsing, duration/float/width helpers
-  gather.blood        host fact gathering: tool versions, cloud configs, VCS, custom commands
-  main.blood          host entry point (std.sys.Host) — all I/O & subprocesses
-  *_tests.blood       unit + property tests
-vendor/               Blood first-party packages (MIT, see NOTICE.md)
-config/rook.toml      default config (identical to `rook print-config --default`)
-shell/                generated init scripts for bash/zsh/fish
-docs/                 RESEARCH.md, CONFIGURATION.md, banner.svg
+  main.blood            thin host entry point (provides std.sys.Host)
+  core/                 pure context, style/ANSI, format renderer, prompt assembly, utilities
+  config/               pure TOML parsing/overlay/editing helpers
+  modules/              module registry, descriptors/categories, gating, vars, parsers
+  data/                 static default config, module metadata and 14 per-preset TOML files
+  cli/                  pure CLI parser + command dispatcher/handlers
+  shell/                init/completions scripts for 10 shells
+  host/                 filesystem inspection, fact/version gathering, runtime, stdio
+  tests/                unit, property, golden and virtual-filesystem host tests
+vendor/                 Blood first-party packages (MIT, see NOTICE.md)
+config/rook.toml        default config (identical to `rook print-config --default`)
+shell/                  generated init scripts for bash/zsh/fish
+docs/                   ARCHITECTURE.md, RESEARCH.md, CONFIGURATION.md, banner.svg
 ```
+
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for dependency direction and the
+module extension recipe.
 
 ## Documentation
 
+- [Architecture and extension guide](docs/ARCHITECTURE.md)
 - [Research notes on Blood & Starship](docs/RESEARCH.md)
 - [Configuration reference](docs/CONFIGURATION.md)
 

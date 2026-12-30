@@ -1,0 +1,123 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// CLI command dispatcher and shared help text.
+namespace rook
+
+priv fn execute(move cmd: CliCommand) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    match move cmd {
+        CliCommand.Version => {
+            let _ = write_line("rook $VERSION")
+            0
+        }
+        CliCommand.Help => {
+            let _ = write_str("Rook v$VERSION — a Starship-compatible cross-shell prompt written in pure Blood.\n")
+            let _ = write_str(HELP_TEXT)
+            0
+        }
+        CliCommand.Unknown { cmd: unknown } => {
+            warn_err("rook: unknown command '$unknown' (run 'rook --help' for usage)")
+            2
+        }
+        CliCommand.Time => {
+            let _ = write_line("${std.time.wall_ns() / 1_000_000}")
+            0
+        }
+        CliCommand.Session => {
+            let seed: u64 = (std.time.wall_ns() / 1000).to_u64()
+            let _ = write_line(session_key(seed))
+            0
+        }
+        CliCommand.Init { shell, full: _ } => {
+            match init_script(shell, "rook") {
+                .Some(script) => { let _ = write_str(script); 0 }
+                .None => {
+                    warn_err("rook: unsupported shell '$shell' (supported: ${supported_shells()})")
+                    1
+                }
+            }
+        }
+        CliCommand.Completions { shell } => {
+            match completions_script(shell, "rook") {
+                .Some(script) => { let _ = write_str(script); 0 }
+                .None => {
+                    warn_err("rook: unsupported shell '$shell' for completions (supported: bash, zsh, fish, powershell, elvish, nushell)")
+                    1
+                }
+            }
+        }
+        CliCommand.Module { name, list, path: _, props } => module_command(name, list, move props),
+        CliCommand.PrintConfig { default_only, keys } => {
+            print_config_command(default_only, keys)
+        }
+        CliCommand.Preset { name, list, output, force } => {
+            preset_command(name, list, output, force)
+        }
+        CliCommand.Config { key, value } => config_command(key, move value),
+        CliCommand.Toggle { name, value } => toggle_command(name, value),
+        CliCommand.BugReport => bug_report_command(),
+        CliCommand.Explain { props } => explain_command(props),
+        CliCommand.Timings { props } => timings_command(props),
+        CliCommand.Statusline { provider, props } => statusline_command(provider, props),
+        CliCommand.Prompt { right, continuation, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color } =>
+            run_prompt(right, continuation, profile, status, duration_ms, jobs, path, shell, keymap, terminal_width, no_color),
+    }
+}
+
+
+priv fn module_command(name: str, list: bool, move props: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    if list {
+        let _ = write_line("Supported modules list")
+        let _ = write_line("----------------------")
+        for m in all_modules() { let _ = write_line(m) }
+        return 0
+    }
+    if name.is_empty() {
+        warn_err("rook: module name required (or --list)")
+        return 2
+    }
+    let pcmd = parse_props(move props)
+    let (ctx0, cfg) = match move pcmd {
+        CliCommand.Prompt { status, duration_ms, jobs, path: p, shell, keymap, terminal_width, no_color, .. } => {
+            let c0 = build_context(status, duration_ms, jobs, p, shell, terminal_width, no_color)
+            c0.keymap = keymap
+            (c0, load_config(env_map(), .None))
+        }
+        _ => (build_context(.None, .None, .None, .None, .None, .None, false), load_config(env_map(), .None)),
+    }
+    let needed: Vec<str> = [name.clone()]
+    let (c2, cfg2, det, color) = complete_context(ctx0, move cfg, "", needed, .None, false)
+    let _ = write_str(module_segment(name, c2, cfg2, det, color))
+    0
+}
+
+priv const HELP_TEXT: str = r##"
+Usage: rook <command> [options]
+
+Commands:
+  prompt              Print the prompt (also the default when flags are given)
+    --right           Print right-format prompt
+    --continuation    Print continuation prompt (PS2)
+    --profile NAME    Render [profiles.NAME] format
+    --status N        Override last exit status
+    --cmd-duration N  Override command duration (ms)
+    --jobs N          Override background job count
+    --path DIR        Override working directory
+    --keymap NAME     Override vim keymap
+    --terminal-width N Override terminal width (for $fill)
+    --no-color        Disable ANSI colors
+  init SHELL          Print shell init hook (bash, zsh, fish, powershell, elvish, tcsh, xonsh, nushell, ion, cmd)
+  module NAME         Print one module (--list for all)
+  print-config        Print active TOML config (--default for shipped defaults)
+  explain             Explain which modules render right now
+  timings             Per-module render timings
+  preset [NAME]       Print a preset TOML (--list, -o FILE, --force)
+  config [KEY VAL]    Show config path, or set KEY=VAL preserving comments
+  toggle MODULE       Flip [MODULE].disabled in your config file
+  session             Print a random session key
+  completions SHELL   Print shell completions
+  statusline PROVIDER Print statusline profile (claude-code)
+  bug-report          Print diagnostic information for bug reports
+  time                Print current Unix time in milliseconds
+  version, -V         Print version
+"##
+

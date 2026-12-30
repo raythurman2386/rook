@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace rook
+
+test "duration and clock formatting edge cases" {
+    assert format_duration(0u64, false) == ""
+    assert format_duration(999u64, true) == "999ms"
+    assert format_duration(1000u64, false) == "1s"
+    assert format_duration(1000u64, true) == "1s"
+    assert format_duration(1250u64, true) == "1s250ms"
+    assert format_duration(3_600_000u64, false) == "1h00m"
+    assert format_clock_utc(0u64) == "00:00:00"
+    assert format_clock_utc(3_661_000u64) == "01:01:01"
+        assert normalize_time_format("") == "%T"
+    assert normalize_time_format("%R %D") == "%H:%M %m/%d/%y"
+}
+
+test "path substitutions and truncation edge cases" {
+    let subs = Map.new<str, str>()
+    subs.insert("npm", "📦")
+    assert apply_substitutions("/a/npm/b", subs) == "/a/📦/b"
+    assert apply_substitutions("a//npm/b/", Map.new<str, str>()) == "a//npm/b/"
+    let empty = Map.new<str, str>()
+    assert truncate_path("/home/u", "/home/u", .None, 0u64, "…/", "~", true, empty) == "~"
+    assert truncate_path("/home/u/proj/deep/path", "/home/u", .None, 2u64, "…/", "~", true, Map.new<str, str>()) == "…/deep/path"
+    assert truncate_path("/r/p/q", "/home/u", .Some("/r"), 3u64, "", "~", true, Map.new<str, str>()) == "r/p/q"
+    assert truncate_path("/r/p/q", "/home/u", .Some("/r"), 2u64, "", "~", false, Map.new<str, str>()) == "p/q"
+    assert truncate_env_path("a/b/c/d", 2u64) == "c/d"
+    assert truncate_env_path("a/b/c", 0u64) == "a/b/c"
+    assert truncate_start("abcdef", 3u64, "...") == "abc..."
+    assert truncate_start("abc", 0u64, "…") == "abc"
+}
+
+test "version token and version format helpers" {
+    assert version_token("v1.2.3-rc1") == "1.2.3"
+    assert version_token("no digits") == ""
+    assert version_token("2024.") == "2024"
+    assert parse_version_output("rustc 1.85.0 (abc)\n", false) == "1.85.0"
+    assert parse_version_output("otp 27\n", true) == "27"
+    assert parse_version_output("nothing useful\n", false) == ""
+    assert format_version("", "v$${raw}") == ""
+    assert format_version("1.2.3", r#"v${raw} (${major}.${minor}.${patch})"#) == "v1.2.3 (1.2.3)"
+    assert format_version("1", "v$${raw}") == "v1"
+    assert format_version("1.2", r#"${major}.${minor}.${patch}"#) == "1.2.0"
+    assert visible_width("a\x1b[31mb\x1b[0m") == 2u64
+    assert visible_width("a️b‍c") == 3u64
+    assert repeat_str("ab", 3u64) == "ababab"
+    assert format_float_trim(0.0, 2u64) == "0"
+    assert format_float_trim(1.20, 2u64) == "1.2"
+    assert format_float_trim(-0.004, 2u64) == "-0"
+}
+
+test "command helper conversions and session key" {
+    assert format_hms_12h("00:00:00") == "12:00:00 AM"
+    assert format_hms_12h("12:34:56") == "12:34:56 PM"
+    assert format_hms_12h("23:59:59") == "11:59:59 PM"
+    assert format_hms_12h("short") == "short"
+    assert is_ascii_uint("0")
+    assert is_ascii_uint("12345")
+    assert !is_ascii_uint("")
+    assert !is_ascii_uint("12a")
+    let k1 = session_key(42u64)
+    let k2 = session_key(42u64)
+    assert k1 == k2
+    assert k1.len() == 16u64
+    assert k1 != session_key(43u64)
+}
