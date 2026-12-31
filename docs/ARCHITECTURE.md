@@ -1,6 +1,6 @@
 # Rook Architecture
 
-Rook is a Starship-compatible prompt written in pure Blood 0.0.28. The source is organized
+Rook is a Starship-compatible prompt written in pure Blood 0.0.29. The source is organized
 around a strict split between a deterministic pure core and a thin host layer that owns
 filesystem reads, environment snapshots, clocks and subprocesses. This keeps rendering and
 gating testable without a host and keeps the prompt fast by gathering only needed modules.
