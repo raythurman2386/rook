@@ -26,7 +26,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PATH="$HOME/.blood/bin:$PATH"
 
 if ! command -v blood >/dev/null 2>&1; then
-    echo "install.sh: 'blood' not found on PATH. Install Blood 0.0.28 first:" >&2
+    echo "install.sh: 'blood' not found on PATH. Install Blood 0.0.29 first:" >&2
     echo "  https://github.com/anomalyco/blood#install" >&2
     exit 1
 fi

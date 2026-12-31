@@ -3,5 +3,5 @@
 /// Workspace rooted at rook, with first-party Blood library sources vendored under vendor/.
 Workspace {
     members: [".", "vendor/*"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
 }
